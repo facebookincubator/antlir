@@ -11,6 +11,8 @@ extern crate test;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::process::ExitCode;
+use std::sync::Arc;
 
 use anyhow::Context;
 use anyhow::anyhow;
@@ -34,12 +36,12 @@ use starlark::values::OwnedFrozen;
 use starlark::values::Value;
 use starlark::values::none::NoneOr;
 use starlark::values::none::NoneType;
+use test::ShouldPanic;
+use test::TestDesc;
+use test::TestDescAndFn;
 use test::TestFn;
-use test::test::ShouldPanic;
-use test::test::TestDesc;
-use test::test::TestDescAndFn;
-use test::test::TestName;
-use test::test::TestType;
+use test::TestName;
+use test::TestType;
 
 #[derive(Debug, ProvidesStaticType, Default)]
 struct FailStore(RefCell<Option<String>>);
@@ -194,7 +196,7 @@ impl TestModule {
                     end_line: 0,
                     end_col: 0,
                 },
-                testfn: TestFn::DynTestFn(Box::new(move || {
+                testfn: TestFn::DynTestFn(Arc::new(move || {
                     Module::with_temp_heap(|module| {
                         let heap = module.heap();
                         let fail_store = FailStore(RefCell::new(None));
@@ -293,7 +295,7 @@ struct Args {
     test_args: Vec<String>,
 }
 
-fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<ExitCode> {
     let args = Args::parse();
 
     let loader = Loader {
@@ -308,9 +310,9 @@ fn main() -> anyhow::Result<()> {
     }
 
     let tests: Vec<_> = modules.into_iter().flat_map(|m| m.tests()).collect();
+    let tests: Vec<&TestDescAndFn> = tests.iter().collect();
 
     let mut test_args = vec![std::env::args().next().expect("must have at least argv[0]")];
     test_args.extend(args.test_args);
-    ::test::test_main(&test_args, tests, None);
-    Ok(())
+    Ok(::test::test_main(&test_args, &tests))
 }
