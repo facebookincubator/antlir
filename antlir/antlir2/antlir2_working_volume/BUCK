@@ -11,12 +11,16 @@ rust_library(
         "ovr_config//os:macos",
     ],
     deps = [
+        "anyhow",
         "clap",
         "nix",
+        "serde",
         "thiserror",
         "tracing",
         "uuid",
         "//antlir/antlir2/antlir2_btrfs:antlir2_btrfs",
         "//antlir/antlir2/antlir2_rootless:antlir2_rootless",
+        "//antlir/antlir2/cad_stack:cad_stack",
+        "//antlir/util/cli/json_arg:json_arg",
     ],
 )

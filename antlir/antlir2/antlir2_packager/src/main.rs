@@ -10,6 +10,8 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use ::cad_stack::Stack;
+use antlir2_working_volume::Layer;
+use antlir2_working_volume::LayerArg;
 use antlir2_working_volume::WorkingFormat;
 use antlir2_working_volume::WorkingVolume;
 use anyhow::Context;
@@ -19,7 +21,6 @@ use cad_stack_fs::extract_root_dir;
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
 use clap::Parser;
-use json_arg::Json;
 use json_arg::JsonFile;
 
 mod btrfs;
@@ -55,13 +56,8 @@ pub(crate) struct PackageArgs {
     #[clap(long)]
     /// Specifications for the packaging
     spec: JsonFile<Spec>,
-    #[clap(long)]
-    /// The layer being packaged
-    layer: Vec<PathBuf>,
-    #[clap(long)]
-    /// JSON string describing the cad-stack layers (top first) for
-    /// cad-stack format
-    stack: Option<Json<Stack>>,
+    #[clap(flatten)]
+    layer: LayerArg,
     #[clap(long)]
     working_format: WorkingFormat,
     #[clap(long)]
@@ -156,15 +152,10 @@ fn main() -> Result<()> {
         None
     };
 
-    let materialize_layer = || match args.working_format {
-        WorkingFormat::Btrfs => {
-            if args.layer.len() != 1 {
-                Err(anyhow!("btrfs requires exactly one layer"))
-            } else {
-                Ok(args.layer[0].clone())
-            }
-        }
-        WorkingFormat::CadStack => {
+    let materialize_layer = || match args.layer.layer() {
+        None => Err(anyhow!("--layer is required")),
+        Some(Layer::SubvolSymlink(path)) => Ok(path.clone()),
+        Some(Layer::CadStack(stack)) => {
             let wv = WorkingVolume::ensure()?;
             let path = wv.allocate_new_subvol_path()?;
             // Sendstreams require a real subvolume; other formats also work
@@ -172,9 +163,6 @@ fn main() -> Result<()> {
             if antlir2_btrfs::Subvolume::create(&path).is_err() {
                 std::fs::create_dir_all(&path)?;
             }
-            let Some(stack) = args.stack.as_ref().map(Json::as_inner) else {
-                anyhow::bail!("--stack is required for cad-stack format");
-            };
             materialize_cad_stack(stack, &path)?;
             Ok(path)
         }

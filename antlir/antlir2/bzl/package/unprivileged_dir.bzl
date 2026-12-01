@@ -3,7 +3,7 @@
 # This source code is licensed under the MIT license found in the
 # LICENSE file in the root directory of this source tree.
 
-load("//antlir/antlir2/bzl:cad_stack.bzl", "cad_stack_json_arg")
+load("//antlir/antlir2/bzl:layer_arg.bzl", "layer_arg")
 load("//antlir/antlir2/bzl:types.bzl", "LayerInfo")
 load("//antlir/antlir2/bzl/image:cfg.bzl", "attrs_selected_by_cfg")
 load("//antlir/antlir2/features:defs.bzl", "FeaturePluginPluginKind")
@@ -38,8 +38,7 @@ def _unprivileged_dir_impl_with_layer(layer: [Dependency, ProviderCollection], *
             ctx.attrs._antlir2_packager[RunInfo],
             cmd_args(spec, format = "--spec={}"),
             cmd_args(ctx.attrs._working_format, format = "--working-format={}"),
-            cmd_args(layer[LayerInfo].contents.subvol_symlink, format = "--layer={}") if ctx.attrs._working_format == "btrfs" else cmd_args(),
-            cad_stack_json_arg(layer[LayerInfo].contents.cad_stack, "--stack"),
+            layer_arg(layer[LayerInfo].contents, ctx.attrs._working_format, "--layer"),
             "--dir",
             cmd_args(package.as_output(), format = "--out={}"),
             "--rootless" if ctx.attrs._rootless else cmd_args(),

@@ -3,7 +3,7 @@
 # This source code is licensed under the MIT license found in the
 # LICENSE file in the root directory of this source tree.
 
-load("//antlir/antlir2/bzl:cad_stack.bzl", "cad_stack_json_arg")
+load("//antlir/antlir2/bzl:layer_arg.bzl", "layer_arg")
 load(
     "//antlir/antlir2/bzl:types.bzl",
     "BuildApplianceInfo",  # @unused Used as type
@@ -77,12 +77,7 @@ def plan(
             plan[RunInfo],
             cmd_args(label, format = "--label={}"),
             "--rootless" if rootless else cmd_args(),
-            cmd_args(parent_layer_contents.subvol_symlink, format = "--parent-subvol-symlink={}")
-            if parent_layer_contents and parent_layer_contents.subvol_symlink
-            else cmd_args(),
-            cad_stack_json_arg(parent_layer_contents.cad_stack, "--parent-stack")
-            if parent_layer_contents and not parent_layer_contents.subvol_symlink and parent_layer_contents.cad_stack
-            else cmd_args(),
+            layer_arg(parent_layer_contents, parent_layer_contents.configured_working_format, "--layer") if parent_layer_contents else cmd_args(),
             cmd_args(build_appliance.dir, format = "--build-appliance={}"),
             cmd_args(dnf_repodatas, format = "--repodatas={}"),
             cmd_args(dnf_versionlock, format = "--versionlock={}") if dnf_versionlock else cmd_args(),

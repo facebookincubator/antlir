@@ -14,8 +14,8 @@ use crate::ObjectStore;
 /// is a directory holding a `store/` subdirectory; the first entry is the
 /// writable top layer, the remaining entries are its read-only parent chain.
 ///
-/// This is the shape passed around as a single `Json(File)` CLI argument
-/// (`--stack` / `--parent-stack` / `--cad-stack`) instead of repeating one
+/// This is the shape passed around as a single `--layer` JSON string
+/// argument (see `antlir2_working_volume::Layer`) instead of repeating one
 /// flag per layer: the layers must always be passed together, in order, so
 /// they belong in one value.
 #[derive(

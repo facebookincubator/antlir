@@ -11,28 +11,25 @@ use std::path::PathBuf;
 
 use antlir2_isolate::IsolationContext;
 use antlir2_isolate::unshare;
+use antlir2_working_volume::Layer;
+use antlir2_working_volume::LayerArg;
 use antlir2_working_volume::WorkingFormat;
 use antlir2_working_volume::WorkingVolume;
 use anyhow::Context;
 use anyhow::Result;
 use anyhow::anyhow;
 use anyhow::ensure;
-use cad_stack::Stack;
 use cad_stack_fs::extract_root_dir;
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
 use clap::Parser;
-use json_arg::Json;
 use nix::unistd::Gid;
 use nix::unistd::Uid;
 
 #[derive(Debug, Parser)]
 struct Args {
-    #[clap(long)]
-    layer: Vec<PathBuf>,
-    #[clap(long)]
-    /// JSON string describing the cad-stack layers (top first)
-    stack: Option<Json<Stack>>,
+    #[clap(flatten)]
+    layer: LayerArg,
     #[clap(long)]
     rootless: bool,
     #[clap(value_enum, long)]
@@ -80,17 +77,10 @@ fn main() -> Result<()> {
     antlir2_isolate::unshare_and_privatize_mount_ns().context("while isolating mount ns")?;
     drop(root_guard);
 
-    let layer_path = match args.working_format {
-        WorkingFormat::Btrfs => {
-            ensure!(args.layer.len() == 1, "btrfs requires exactly one layer");
-            args.layer[0].clone()
-        }
-        WorkingFormat::CadStack => {
-            let Some(stack) = args.stack.as_ref().map(Json::as_inner) else {
-                anyhow::bail!("--stack is required for cad-stack format");
-            };
-            materialize_cad_stack(&stack.layers)?
-        }
+    let layer_path = match args.layer.layer() {
+        Some(Layer::SubvolSymlink(path)) => path.clone(),
+        Some(Layer::CadStack(stack)) => materialize_cad_stack(&stack.layers)?,
+        None => anyhow::bail!("--layer is required"),
     };
     let mut cad_stacks: HashMap<PathBuf, Vec<PathBuf>> = HashMap::new();
     for pair in args.mount_cad_stack.chunks(2) {

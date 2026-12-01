@@ -20,6 +20,8 @@ use antlir2_features::Feature;
 use antlir2_features::plugin::Plugin;
 use antlir2_features::plugin::PluginArg;
 use antlir2_rootless::Rootless;
+use antlir2_working_volume::Layer;
+use antlir2_working_volume::LayerArg;
 use antlir2_working_volume::WorkingFormat;
 use antlir2_working_volume::WorkingVolume;
 use anyhow::Context;
@@ -50,11 +52,7 @@ pub(crate) struct Compile {
     rootless: bool,
 
     #[clap(flatten)]
-    cad_stack_args: crate::cmd::cad_stack_args::CadStackArgs,
-
-    #[clap(long)]
-    /// Path to a subvolume to use as the starting point
-    parent: Vec<PathBuf>,
+    parent_layer: LayerArg,
     #[clap(long)]
     /// buck-out path to store the reference to this volume
     output: PathBuf,
@@ -271,7 +269,7 @@ impl Compile {
                     drop(root_guard);
 
                     let store = self
-                        .cad_stack_args
+                        .parent_layer
                         .open_with_top(self.output.clone())
                         .context("while creating cad_stack object store")?;
                     // The tempdir was created and populated while escalated,
@@ -324,15 +322,16 @@ impl Compile {
                     .allocate_new_subvol_path()
                     .context("while allocating new path for subvol")?;
                 let _guard = rootless.map(|r| r.escalate()).transpose()?;
-                let subvol = match self.parent.len() {
-                    0 => Subvolume::create(&dst)?,
-                    1 => {
-                        let parent = self.parent[0].clone();
+                let subvol = match self.parent_layer.layer() {
+                    None => Subvolume::create(&dst)?,
+                    Some(Layer::SubvolSymlink(parent)) => {
                         trace!("snapshotting parent {parent:?}");
                         let parent = Subvolume::open(parent)?;
                         parent.snapshot(&dst, Default::default())?
                     }
-                    _ => return Err(anyhow!("only one parent is supported with btrfs").into()),
+                    Some(Layer::CadStack(_)) => {
+                        return Err(anyhow!("btrfs layer cannot have a cad-stack parent").into());
+                    }
                 };
                 debug!("produced r/w subvol '{subvol:?}'");
                 Ok(WorkingLayer::Btrfs(subvol))
@@ -355,7 +354,7 @@ impl Compile {
                 }
                 .context("while creating tmpdir")?;
                 if let Some(parent) = self
-                    .cad_stack_args
+                    .parent_layer
                     .open_parent_store()
                     .context("while opening parent")?
                 {

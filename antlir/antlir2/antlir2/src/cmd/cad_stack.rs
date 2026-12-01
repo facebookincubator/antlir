@@ -9,6 +9,7 @@ use std::path::PathBuf;
 
 use antlir2_btrfs::Subvolume;
 use antlir2_rootless::Rootless;
+use antlir2_working_volume::LayerArg;
 use antlir2_working_volume::WorkingVolume;
 use anyhow::Context;
 use cad_stack_fs::extract_root_dir;
@@ -35,7 +36,7 @@ impl CadStack {
 #[derive(Parser, Debug)]
 pub(crate) struct Materialize {
     #[clap(flatten)]
-    cad_stack_args: crate::cmd::cad_stack_args::CadStackArgs,
+    layer: LayerArg,
     #[clap(long)]
     rootless: bool,
     #[clap(long)]
@@ -56,10 +57,7 @@ impl Materialize {
 
         let root_guard = rootless.map(|r| r.escalate()).transpose()?;
 
-        let stack = self
-            .cad_stack_args
-            .open_stack()
-            .context("while opening stack")?;
+        let stack = self.layer.open_stack().context("while opening stack")?;
 
         let wv = WorkingVolume::ensure()?;
         let dst = wv

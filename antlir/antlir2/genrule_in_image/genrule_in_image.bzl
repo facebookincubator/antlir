@@ -4,7 +4,7 @@
 # LICENSE file in the root directory of this source tree.
 
 load("//antlir/antlir2/antlir2_rootless:package.bzl", "get_antlir2_rootless")
-load("//antlir/antlir2/bzl:cad_stack.bzl", "cad_stack_json_arg")
+load("//antlir/antlir2/bzl:layer_arg.bzl", "layer_arg")
 load("//antlir/antlir2/bzl:platform.bzl", "rule_with_default_target_platform")
 load("//antlir/antlir2/bzl:selects.bzl", "selects")
 load("//antlir/antlir2/bzl:types.bzl", "LayerInfo")
@@ -48,8 +48,7 @@ def _impl(ctx: AnalysisContext) -> list[Provider] | Promise:
                 "sudo" if not ctx.attrs._rootless else cmd_args(),
                 ctx.attrs._genrule_in_image[RunInfo],
                 "--rootless" if ctx.attrs._rootless else cmd_args(),
-                cmd_args(layer[LayerInfo].contents.subvol_symlink, format = "--layer={}") if layer_fmt == "btrfs" else cmd_args(),
-                cad_stack_json_arg(layer[LayerInfo].contents.cad_stack, "--stack"),
+                layer_arg(layer[LayerInfo].contents, layer_fmt, "--layer"),
                 cmd_args(layer_fmt, format = "--working-format={}"),
                 cmd_args(out.as_output(), format = "--out={}"),
                 "--dir" if out_is_dir else cmd_args(),

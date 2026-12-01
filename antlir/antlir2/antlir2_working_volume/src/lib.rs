@@ -32,6 +32,10 @@ use tracing::trace;
 use uuid::Uuid;
 
 mod gc;
+mod layer;
+
+pub use layer::Layer;
+pub use layer::LayerArg;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

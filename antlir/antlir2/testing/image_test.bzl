@@ -9,9 +9,9 @@ load("@prelude//utils:selects.bzl", "selects")
 load("//antlir/antlir2/antlir2_rootless:cfg.bzl", "rootless_cfg")
 load("//antlir/antlir2/antlir2_rootless:package.bzl", "get_antlir2_rootless")
 load("//antlir/antlir2/bzl:binaries_require_repo.bzl", "binaries_require_repo")
-load("//antlir/antlir2/bzl:cad_stack.bzl", "cad_stack_json_arg")
+load("//antlir/antlir2/bzl:layer_arg.bzl", "layer_arg")
 load("//antlir/antlir2/bzl:platform.bzl", "rule_with_default_target_platform")
-load("//antlir/antlir2/bzl:types.bzl", "LayerInfo")
+load("//antlir/antlir2/bzl:types.bzl", "LayerContents", "LayerInfo")
 load("//antlir/antlir2/bzl/feature:defs.bzl", "feature")
 load("//antlir/antlir2/bzl/image:cfg.bzl", "cfg_attrs", "layer_cfg")
 load("//antlir/antlir2/bzl/image:defs.bzl", "image")
@@ -39,7 +39,7 @@ def _default_list(maybe_value: list[str] | None, default: list[str]) -> list[str
         return default
     return maybe_value
 
-def _materialize(ctx: AnalysisContext, name: str, cad_stack: list[Artifact], rootless: bool) -> Artifact:
+def _materialize(ctx: AnalysisContext, name: str, contents: LayerContents, rootless: bool) -> Artifact:
     subvol_symlink = ctx.actions.declare_output(name)
     ctx.actions.run(
         cmd_args(
@@ -48,7 +48,7 @@ def _materialize(ctx: AnalysisContext, name: str, cad_stack: list[Artifact], roo
             "cad-stack",
             "materialize",
             cmd_args("--rootless") if rootless else cmd_args(),
-            cad_stack_json_arg(cad_stack, "--stack"),
+            layer_arg(contents, contents.configured_working_format, "--layer"),
             cmd_args(subvol_symlink.as_output(), format = "--subvol-symlink={}"),
         ),
         category = "materialize_to_subvol",
@@ -75,7 +75,7 @@ def _impl(ctx: AnalysisContext) -> list[Provider]:
         # The layer was compiled on RE without a local materialize_to_subvol
         # (e.g. force-remote + aarch64). Create our own local materialize
         # action using the layer's cad_stack.
-        subvol_symlink = _materialize(ctx, "subvol_symlink", layer_contents.cad_stack, layer_contents.subvol_symlink_rootless)
+        subvol_symlink = _materialize(ctx, "subvol_symlink", layer_contents, layer_contents.subvol_symlink_rootless)
 
     mounts = {}
     for i, mount in enumerate(ctx.attrs.layer[LayerInfo].mounts):
@@ -84,7 +84,7 @@ def _impl(ctx: AnalysisContext) -> list[Provider]:
             mounts[mount.layer.mountpoint] = mount.layer.contents.subvol_symlink or _materialize(
                 ctx,
                 "mount_{}/subvol_symlink".format(i),
-                mount.layer.contents.cad_stack,
+                mount.layer.contents,
                 mount.layer.contents.subvol_symlink_rootless,
             )
         if mount.host:

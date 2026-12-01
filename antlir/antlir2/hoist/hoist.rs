@@ -11,30 +11,27 @@ use std::fs::File;
 use std::path::PathBuf;
 
 use antlir2_path::PathExt;
+use antlir2_working_volume::Layer;
+use antlir2_working_volume::LayerArg;
 use antlir2_working_volume::WorkingFormat;
 use anyhow::Context;
 use anyhow::Result;
 use anyhow::anyhow;
 use anyhow::bail;
 use anyhow::ensure;
-use cad_stack::Stack;
 use cad_stack_fs::extract_root_dir;
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
 use clap::Parser;
-use json_arg::Json;
 use tempfile::TempDir;
 use walkdir::WalkDir;
 
 #[derive(Debug, Parser)]
 struct Args {
-    #[clap(long)]
-    subvol_symlink: Option<PathBuf>,
+    #[clap(flatten)]
+    layer: LayerArg,
     #[clap(value_enum, long, default_value_t = WorkingFormat::Btrfs)]
     working_format: WorkingFormat,
-    #[clap(long)]
-    /// JSON string describing the cad-stack layers (top first)
-    stack: Option<Json<Stack>>,
     #[clap(long)]
     rootless: bool,
     #[clap(long)]
@@ -67,17 +64,9 @@ fn main() -> Result<()> {
 
     // open all the files that need to be cloned as the (maybe) privileged image user
 
-    let (src_root, _materialized_tmpdir) = match args.working_format {
-        WorkingFormat::Btrfs => (
-            args.subvol_symlink
-                .clone()
-                .ok_or_else(|| anyhow!("btrfs requires --subvol-symlink"))?,
-            None,
-        ),
-        WorkingFormat::CadStack => {
-            let Some(stack) = args.stack.as_ref().map(Json::as_inner) else {
-                bail!("cad-stack requires --stack");
-            };
+    let (src_root, _materialized_tmpdir) = match args.layer.layer() {
+        Some(Layer::SubvolSymlink(path)) => (path.clone(), None),
+        Some(Layer::CadStack(stack)) => {
             let tmpdir = TempDir::new().context("while creating materialization tmpdir")?;
             let store = stack.open_stack().context("while opening root store")?;
             extract_root_dir(
@@ -88,6 +77,7 @@ fn main() -> Result<()> {
             .context("while re-hydrating cad-stack")?;
             (tmpdir.path().to_path_buf(), Some(tmpdir))
         }
+        None => bail!("--layer is required"),
     };
 
     let src = src_root.join_abs(&args.path);

@@ -12,10 +12,11 @@ use std::path::Path;
 use std::path::PathBuf;
 
 use antlir2_compile::Arch;
+use antlir2_working_volume::Layer;
+use antlir2_working_volume::LayerArg;
 use anyhow::Context;
 use anyhow::Result;
 use buck_label::Label;
-use cad_stack::Stack;
 use cad_stack_fs::extract_root_dir;
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
@@ -34,11 +35,8 @@ struct Args {
     label: Label,
     #[clap(long)]
     build_appliance: PathBuf,
-    #[clap(long, conflicts_with = "parent_stack")]
-    parent_subvol_symlink: Option<PathBuf>,
-    #[clap(long)]
-    /// JSON string describing the parent cad-stack layers (top first)
-    parent_stack: Option<Json<Stack>>,
+    #[clap(flatten)]
+    parent_layer: LayerArg,
     #[clap(long)]
     repodatas: PathBuf,
     #[clap(long)]
@@ -66,17 +64,16 @@ enum Parent {
 }
 
 impl Parent {
-    fn open(subvol: Option<PathBuf>, stack: Option<Stack>) -> Result<Self> {
-        if let Some(subvol) = subvol {
-            return Ok(Self::Subvol(subvol));
-        }
-        let Some(stack) = stack else {
+    fn open(layer: Option<Layer>) -> Result<Self> {
+        let Some(layer) = layer else {
             return Ok(Self::None);
         };
-        let Some(store) = stack
-            .open_parent_store()
-            .context("while opening parent cad-stack store")?
-        else {
+        let store = match layer {
+            Layer::SubvolSymlink(subvol) => return Ok(Self::Subvol(subvol)),
+            Layer::CadStack(stack) => stack.open_parent_store(),
+        }
+        .context("while opening parent cad-stack store")?;
+        let Some(store) = store else {
             return Ok(Self::None);
         };
         let tmpdir = TempDir::new().context("while creating parent materialization tmpdir")?;
@@ -131,10 +128,7 @@ fn main() -> Result<()> {
 
     antlir2_isolate::unshare_and_privatize_mount_ns().context("while isolating mount ns")?;
 
-    let parent = Parent::open(
-        args.parent_subvol_symlink,
-        args.parent_stack.map(Json::into_inner),
-    )?;
+    let parent = Parent::open(args.parent_layer.into_layer())?;
 
     let rpm = rpm::Rpm {
         items: args.items.into_inner(),
