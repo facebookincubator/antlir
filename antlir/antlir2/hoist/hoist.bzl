@@ -4,6 +4,7 @@
 # LICENSE file in the root directory of this source tree.
 
 load("@prelude//:paths.bzl", paths_bzl = "paths")
+load("//antlir/antlir2/bzl:cad_stack.bzl", "cad_stack_json_arg")
 load("//antlir/antlir2/bzl:platform.bzl", "rule_with_default_target_platform")
 load("//antlir/antlir2/bzl:types.bzl", "LayerInfo")
 load("//antlir/antlir2/bzl/image:cfg.bzl", "attrs_selected_by_cfg", "cfg_attrs")
@@ -44,9 +45,11 @@ def _impl(ctx: AnalysisContext) -> list[Provider] | Promise:
     working_format = ctx.attrs._working_format
     if working_format == "btrfs":
         layer_args = cmd_args(ctx.attrs.layer[LayerInfo].contents.subvol_symlink, format = "--subvol-symlink={}")
+        stack_arg = cmd_args()
         rootless = ctx.attrs.layer[LayerInfo].contents.subvol_symlink_rootless
     else:
-        layer_args = cmd_args(ctx.attrs.layer[LayerInfo].contents.cad_stack, format = "--layer={}")
+        layer_args = cmd_args()
+        stack_arg = cad_stack_json_arg(ctx.attrs.layer[LayerInfo].contents.cad_stack, "--stack")
         rootless = ctx.attrs._rootless
     for path, output in outputs.items():
         ctx.actions.run(
@@ -54,6 +57,7 @@ def _impl(ctx: AnalysisContext) -> list[Provider] | Promise:
                 "sudo" if not rootless else cmd_args(),
                 ctx.attrs._hoist[RunInfo],
                 layer_args,
+                stack_arg,
                 cmd_args(working_format, format = "--working-format={}"),
                 "--rootless" if rootless else cmd_args(),
                 cmd_args(path, format = "--path={}"),

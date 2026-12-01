@@ -34,10 +34,8 @@ impl CadStack {
 
 #[derive(Parser, Debug)]
 pub(crate) struct Materialize {
-    #[clap(long)]
-    top: PathBuf,
-    #[clap(long)]
-    parent: Vec<PathBuf>,
+    #[clap(flatten)]
+    cad_stack_args: crate::cmd::cad_stack_args::CadStackArgs,
     #[clap(long)]
     rootless: bool,
     #[clap(long)]
@@ -58,11 +56,10 @@ impl Materialize {
 
         let root_guard = rootless.map(|r| r.escalate()).transpose()?;
 
-        let stack = cad_stack::ObjectStore::open_rw(
-            self.top.join("store"),
-            self.parent.iter().map(|p| p.join("store")),
-        )
-        .context("while opening stack")?;
+        let stack = self
+            .cad_stack_args
+            .open_stack()
+            .context("while opening stack")?;
 
         let wv = WorkingVolume::ensure()?;
         let dst = wv

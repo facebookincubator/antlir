@@ -17,10 +17,12 @@ use anyhow::Result;
 use anyhow::anyhow;
 use anyhow::bail;
 use anyhow::ensure;
+use cad_stack::Stack;
 use cad_stack_fs::extract_root_dir;
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
 use clap::Parser;
+use json_arg::Json;
 use tempfile::TempDir;
 use walkdir::WalkDir;
 
@@ -31,7 +33,8 @@ struct Args {
     #[clap(value_enum, long, default_value_t = WorkingFormat::Btrfs)]
     working_format: WorkingFormat,
     #[clap(long)]
-    layer: Vec<PathBuf>,
+    /// JSON string describing the cad-stack layers (top first)
+    stack: Option<Json<Stack>>,
     #[clap(long)]
     rootless: bool,
     #[clap(long)]
@@ -72,15 +75,11 @@ fn main() -> Result<()> {
             None,
         ),
         WorkingFormat::CadStack => {
-            if args.layer.is_empty() {
-                bail!("cad-stack requires at least one --layer");
-            }
+            let Some(stack) = args.stack.as_ref().map(Json::as_inner) else {
+                bail!("cad-stack requires --stack");
+            };
             let tmpdir = TempDir::new().context("while creating materialization tmpdir")?;
-            let store = cad_stack::ObjectStore::open_rw(
-                args.layer[0].join("store"),
-                args.layer.iter().skip(1).map(|p| p.join("store")),
-            )
-            .context("while opening root store")?;
+            let store = stack.open_stack().context("while opening root store")?;
             extract_root_dir(
                 &store,
                 &Dir::open_ambient_dir(tmpdir.path(), ambient_authority())

@@ -9,6 +9,7 @@ load("//antlir/antlir2/antlir2_error_handler:handler.bzl", "antlir2_error_handle
 load("//antlir/antlir2/antlir2_rootless:package.bzl", "antlir2_rootless_config_set", "get_antlir2_rootless")
 load("//antlir/antlir2/bzl:binaries_require_repo.bzl", "binaries_require_repo")
 load("//antlir/antlir2/bzl:build_phase.bzl", "BuildPhase")
+load("//antlir/antlir2/bzl:cad_stack.bzl", "cad_stack_json_arg")
 load("//antlir/antlir2/bzl:selects.bzl", "selects")
 load("//antlir/antlir2/bzl:types.bzl", "BuildApplianceInfo", "FeatureInfo", "FlavorInfo", "LayerContents", "LayerInfo")
 load("//antlir/antlir2/bzl/feature:feature.bzl", "feature_attrs", "feature_rule", "reduce_features", "shared_features_attrs")
@@ -69,7 +70,7 @@ def _compile(
         )
     elif working_format == "cad-stack":
         parent_stack = parent.cad_stack if parent else []
-        parent_arg = cmd_args(parent_stack, format = "--parent={}") if parent else cmd_args()
+        parent_arg = cad_stack_json_arg(parent_stack, "--stack")
         cad_stack_top = ctx.actions.declare_output(identifier, "cad_stack")
         out_arg = cmd_args(cad_stack_top.as_output(), format = "--output={}")
 
@@ -153,8 +154,7 @@ def _compile(
                 "cad-stack",
                 "materialize",
                 cmd_args("--rootless") if rootless else cmd_args(),
-                cmd_args(cad_stack_top, format = "--top={}"),
-                parent_arg,
+                cad_stack_json_arg([cad_stack_top] + parent_stack, "--stack"),
                 cmd_args(subvol_symlink.as_output(), format = "--subvol-symlink={}"),
             ),
             category = "materialize_to_subvol",

@@ -9,6 +9,7 @@ load("@prelude//utils:selects.bzl", "selects")
 load("//antlir/antlir2/antlir2_rootless:cfg.bzl", "rootless_cfg")
 load("//antlir/antlir2/antlir2_rootless:package.bzl", "get_antlir2_rootless")
 load("//antlir/antlir2/bzl:binaries_require_repo.bzl", "binaries_require_repo")
+load("//antlir/antlir2/bzl:cad_stack.bzl", "cad_stack_json_arg")
 load("//antlir/antlir2/bzl:platform.bzl", "rule_with_default_target_platform")
 load("//antlir/antlir2/bzl:types.bzl", "LayerInfo")
 load("//antlir/antlir2/bzl/feature:defs.bzl", "feature")
@@ -47,8 +48,7 @@ def _materialize(ctx: AnalysisContext, name: str, cad_stack: list[Artifact], roo
             "cad-stack",
             "materialize",
             cmd_args("--rootless") if rootless else cmd_args(),
-            cmd_args(cad_stack[0], format = "--top={}"),
-            [cmd_args(p, format = "--parent={}") for p in cad_stack[1:]],
+            cad_stack_json_arg(cad_stack, "--stack"),
             cmd_args(subvol_symlink.as_output(), format = "--subvol-symlink={}"),
         ),
         category = "materialize_to_subvol",

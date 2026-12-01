@@ -9,6 +9,7 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
 
+use ::cad_stack::Stack;
 use antlir2_working_volume::WorkingFormat;
 use antlir2_working_volume::WorkingVolume;
 use anyhow::Context;
@@ -18,6 +19,7 @@ use cad_stack_fs::extract_root_dir;
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
 use clap::Parser;
+use json_arg::Json;
 use json_arg::JsonFile;
 
 mod btrfs;
@@ -56,6 +58,10 @@ pub(crate) struct PackageArgs {
     #[clap(long)]
     /// The layer being packaged
     layer: Vec<PathBuf>,
+    #[clap(long)]
+    /// JSON string describing the cad-stack layers (top first) for
+    /// cad-stack format
+    stack: Option<Json<Stack>>,
     #[clap(long)]
     working_format: WorkingFormat,
     #[clap(long)]
@@ -115,15 +121,8 @@ pub(crate) fn pad_to_align(path: &Path, align: u64) -> Result<()> {
 }
 
 /// Rehydrate the root of a cad-stack into an existing directory.
-pub(crate) fn materialize_cad_stack(layers: &[PathBuf], path: &Path) -> Result<()> {
-    if layers.is_empty() {
-        return Err(anyhow!("cad-stack requires at least one layer"));
-    }
-    let store = ::cad_stack::ObjectStore::open_rw(
-        layers[0].join("store"),
-        layers.iter().skip(1).map(|p| p.join("store")),
-    )
-    .context("while opening root store")?;
+pub(crate) fn materialize_cad_stack(stack: &Stack, path: &Path) -> Result<()> {
+    let store = stack.open_stack().context("while opening root store")?;
     extract_root_dir(
         &store,
         &Dir::open_ambient_dir(path, ambient_authority()).context("while opening new root")?,
@@ -173,7 +172,10 @@ fn main() -> Result<()> {
             if antlir2_btrfs::Subvolume::create(&path).is_err() {
                 std::fs::create_dir_all(&path)?;
             }
-            materialize_cad_stack(&args.layer, &path)?;
+            let Some(stack) = args.stack.as_ref().map(Json::as_inner) else {
+                anyhow::bail!("--stack is required for cad-stack format");
+            };
+            materialize_cad_stack(stack, &path)?;
             Ok(path)
         }
     };

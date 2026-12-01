@@ -10,6 +10,7 @@ use std::ffi::OsString;
 use std::path::Path;
 use std::path::PathBuf;
 
+use ::cad_stack::Stack;
 use antlir2_isolate::IsolationContext;
 use antlir2_isolate::unshare;
 use antlir2_path::PathExt;
@@ -79,7 +80,12 @@ impl Btrfs {
                 }
                 WorkingFormat::CadStack => {
                     let dir = TempDir::new().context("while creating materialization directory")?;
-                    materialize_cad_stack(&subvol.layers, dir.path())?;
+                    materialize_cad_stack(
+                        &Stack {
+                            layers: subvol.layers.clone(),
+                        },
+                        dir.path(),
+                    )?;
                     let root = dir.path().to_path_buf();
                     materialized_roots.push(dir);
                     root

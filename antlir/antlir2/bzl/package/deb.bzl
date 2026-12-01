@@ -3,6 +3,7 @@
 # This source code is licensed under the MIT license found in the
 # LICENSE file in the root directory of this source tree.
 
+load("//antlir/antlir2/bzl:cad_stack.bzl", "cad_stack_json_arg")
 load("//antlir/antlir2/bzl:platform.bzl", "arch_select")
 load("//antlir/antlir2/bzl:types.bzl", "BuildApplianceInfo", "LayerInfo")
 load("//antlir/antlir2/bzl/image:cfg.bzl", "attrs_selected_by_cfg")
@@ -53,13 +54,8 @@ def _impl(ctx: AnalysisContext) -> list[Provider]:
             ctx.attrs._antlir2_packager[RunInfo],
             cmd_args(spec, format = "--spec={}"),
             cmd_args(ctx.attrs._working_format, format = "--working-format={}"),
-            cmd_args(
-                {
-                    "btrfs": layer[LayerInfo].contents.subvol_symlink,
-                    "cad-stack": layer[LayerInfo].contents.cad_stack,
-                }[ctx.attrs._working_format],
-                format = "--layer={}",
-            ),
+            cmd_args(layer[LayerInfo].contents.subvol_symlink, format = "--layer={}") if ctx.attrs._working_format == "btrfs" else cmd_args(),
+            cad_stack_json_arg(layer[LayerInfo].contents.cad_stack, "--stack"),
             cmd_args(package.as_output(), format = "--out={}"),
             "--rootless" if ctx.attrs._rootless else cmd_args(),
         ),

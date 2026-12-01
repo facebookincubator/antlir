@@ -15,6 +15,7 @@ use antlir2_compile::Arch;
 use anyhow::Context;
 use anyhow::Result;
 use buck_label::Label;
+use cad_stack::Stack;
 use cad_stack_fs::extract_root_dir;
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
@@ -33,10 +34,11 @@ struct Args {
     label: Label,
     #[clap(long)]
     build_appliance: PathBuf,
-    #[clap(long, conflicts_with = "parent_cad_stack")]
+    #[clap(long, conflicts_with = "parent_stack")]
     parent_subvol_symlink: Option<PathBuf>,
     #[clap(long)]
-    parent_cad_stack: Vec<PathBuf>,
+    /// JSON string describing the parent cad-stack layers (top first)
+    parent_stack: Option<Json<Stack>>,
     #[clap(long)]
     repodatas: PathBuf,
     #[clap(long)]
@@ -64,19 +66,20 @@ enum Parent {
 }
 
 impl Parent {
-    fn open(subvol: Option<PathBuf>, layers: &[PathBuf]) -> Result<Self> {
+    fn open(subvol: Option<PathBuf>, stack: Option<Stack>) -> Result<Self> {
         if let Some(subvol) = subvol {
             return Ok(Self::Subvol(subvol));
         }
-        let Some(top) = layers.first() else {
+        let Some(stack) = stack else {
+            return Ok(Self::None);
+        };
+        let Some(store) = stack
+            .open_parent_store()
+            .context("while opening parent cad-stack store")?
+        else {
             return Ok(Self::None);
         };
         let tmpdir = TempDir::new().context("while creating parent materialization tmpdir")?;
-        let store = cad_stack::ObjectStore::open_rw(
-            top.join("store"),
-            layers.iter().skip(1).map(|p| p.join("store")),
-        )
-        .context("while opening parent cad-stack store")?;
         extract_root_dir(
             &store,
             &Dir::open_ambient_dir(tmpdir.path(), ambient_authority())
@@ -128,7 +131,10 @@ fn main() -> Result<()> {
 
     antlir2_isolate::unshare_and_privatize_mount_ns().context("while isolating mount ns")?;
 
-    let parent = Parent::open(args.parent_subvol_symlink, &args.parent_cad_stack)?;
+    let parent = Parent::open(
+        args.parent_subvol_symlink,
+        args.parent_stack.map(Json::into_inner),
+    )?;
 
     let rpm = rpm::Rpm {
         items: args.items.into_inner(),

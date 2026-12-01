@@ -8,10 +8,12 @@
 mod checksum;
 mod object;
 mod object_store;
+mod stack;
 
 pub use checksum::Checksum;
 pub use object::Object;
 pub use object_store::ObjectStore;
+pub use stack::Stack;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

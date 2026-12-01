@@ -49,6 +49,9 @@ pub(crate) struct Compile {
     /// Use an unprivileged usernamespace
     rootless: bool,
 
+    #[clap(flatten)]
+    cad_stack_args: crate::cmd::cad_stack_args::CadStackArgs,
+
     #[clap(long)]
     /// Path to a subvolume to use as the starting point
     parent: Vec<PathBuf>,
@@ -267,11 +270,10 @@ impl Compile {
                         .call()?;
                     drop(root_guard);
 
-                    let store = cad_stack::ObjectStore::open_rw(
-                        self.output.join("store"),
-                        self.parent.iter().map(|p| p.join("store")),
-                    )
-                    .context("while creating cad_stack object store")?;
+                    let store = self
+                        .cad_stack_args
+                        .open_with_top(self.output.clone())
+                        .context("while creating cad_stack object store")?;
                     // The tempdir was created and populated while escalated,
                     // so it and its contents may be root-owned: re-escalate
                     // to package them into the object store and clean up.
@@ -352,12 +354,11 @@ impl Compile {
                     _ => tempfile::Builder::new().tempdir(),
                 }
                 .context("while creating tmpdir")?;
-                if !self.parent.is_empty() {
-                    let parent = cad_stack::ObjectStore::open_rw(
-                        self.parent[0].join("store"),
-                        self.parent.iter().skip(1).map(|p| p.join("store")),
-                    )
-                    .context("while opening parent")?;
+                if let Some(parent) = self
+                    .cad_stack_args
+                    .open_parent_store()
+                    .context("while opening parent")?
+                {
                     extract_root_dir(
                         &parent,
                         &Dir::open_ambient_dir(root_tempdir.path(), ambient_authority())

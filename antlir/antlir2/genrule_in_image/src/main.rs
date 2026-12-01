@@ -17,10 +17,12 @@ use anyhow::Context;
 use anyhow::Result;
 use anyhow::anyhow;
 use anyhow::ensure;
+use cad_stack::Stack;
 use cad_stack_fs::extract_root_dir;
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
 use clap::Parser;
+use json_arg::Json;
 use nix::unistd::Gid;
 use nix::unistd::Uid;
 
@@ -28,6 +30,9 @@ use nix::unistd::Uid;
 struct Args {
     #[clap(long)]
     layer: Vec<PathBuf>,
+    #[clap(long)]
+    /// JSON string describing the cad-stack layers (top first)
+    stack: Option<Json<Stack>>,
     #[clap(long)]
     rootless: bool,
     #[clap(value_enum, long)]
@@ -80,7 +85,12 @@ fn main() -> Result<()> {
             ensure!(args.layer.len() == 1, "btrfs requires exactly one layer");
             args.layer[0].clone()
         }
-        WorkingFormat::CadStack => materialize_cad_stack(&args.layer)?,
+        WorkingFormat::CadStack => {
+            let Some(stack) = args.stack.as_ref().map(Json::as_inner) else {
+                anyhow::bail!("--stack is required for cad-stack format");
+            };
+            materialize_cad_stack(&stack.layers)?
+        }
     };
     let mut cad_stacks: HashMap<PathBuf, Vec<PathBuf>> = HashMap::new();
     for pair in args.mount_cad_stack.chunks(2) {

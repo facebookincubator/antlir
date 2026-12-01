@@ -5,6 +5,7 @@
 
 load("@prelude//utils:expect.bzl", "expect", "expect_non_none")
 load("//antlir/antlir2/antlir2_rootless:cfg.bzl", "rootless_cfg")
+load("//antlir/antlir2/bzl:cad_stack.bzl", "cad_stack_json_arg")
 load("//antlir/antlir2/bzl:types.bzl", "LayerInfo")
 load("//antlir/antlir2/bzl/image:cfg.bzl", "attrs_selected_by_cfg")
 load("//antlir/antlir2/bzl/package:cfg.bzl", "layer_attrs", "package_cfg")
@@ -99,13 +100,8 @@ def _impl(ctx: AnalysisContext) -> list[Provider]:
             "--rootless" if ctx.attrs._rootless else cmd_args(),
             cmd_args(ctx.attrs._working_format, format = "--working-format={}"),
             cmd_args(spec, format = "--spec={}"),
-            cmd_args(
-                {
-                    "btrfs": ctx.attrs.layer[LayerInfo].contents.subvol_symlink,
-                    "cad-stack": ctx.attrs.layer[LayerInfo].contents.cad_stack,
-                }[ctx.attrs._working_format],
-                format = "--layer={}",
-            ),
+            cmd_args(ctx.attrs.layer[LayerInfo].contents.subvol_symlink, format = "--layer={}") if ctx.attrs._working_format == "btrfs" else cmd_args(),
+            cad_stack_json_arg(ctx.attrs.layer[LayerInfo].contents.cad_stack, "--stack"),
             cmd_args(sendstream_v1.as_output(), format = "--out={}"),
         ),
         local_only = True,  # needs root and local subvol
