@@ -9425,10 +9425,7 @@ third_party_rust_library(
         "CARGO_PKG_VERSION_PATCH": "7",
         "CARGO_PKG_VERSION_PRE": "",
     },
-    features = [
-        "rand_core",
-        "std",
-    ],
+    features = ["std"],
     platform = {
         "linux-arm64": dict(),
         "linux-x86_64": dict(),
@@ -9440,7 +9437,6 @@ third_party_rust_library(
     visibility = [],
     deps = [
         ":generic-array-0.14",
-        ":rand_core-0.6",
         ":typenum-1",
     ],
 )
@@ -9477,6 +9473,7 @@ third_party_rust_library(
         "CARGO_PKG_VERSION_PATCH": "2",
         "CARGO_PKG_VERSION_PRE": "",
     },
+    features = ["rand_core"],
     platform = {
         "linux-arm64": dict(),
         "linux-x86_64": dict(),
@@ -9486,7 +9483,10 @@ third_party_rust_library(
         "windows-msvc": dict(),
     },
     visibility = [],
-    deps = [":hybrid-array-0.4"],
+    deps = [
+        ":hybrid-array-0.4",
+        ":rand_core-0.10",
+    ],
 )
 
 third_party_rust_alias(
@@ -10833,20 +10833,6 @@ third_party_rust_library(
     visibility = [],
 )
 
-third_party_rust_alias(
-    name = "digest-010",
-    actual = ":digest-0.10",
-    platforms = [
-        "linux-arm64",
-        "linux-x86_64",
-        "macos-arm64",
-        "macos-x86_64",
-        "windows-gnu",
-        "windows-msvc",
-    ],
-    visibility = ["PUBLIC"],
-)
-
 http_archive(
     name = "digest-0.10.7.crate",
     sha256 = "9ed9a281f7bc9b7576e61468ba615a66a5c8cfdff42420a70aa82701a3b1e292",
@@ -10884,7 +10870,6 @@ third_party_rust_library(
         "block-buffer",
         "core-api",
         "default",
-        "rand_core",
         "std",
     ],
     platform = {
@@ -10900,6 +10885,20 @@ third_party_rust_library(
         ":block-buffer-0.10",
         ":crypto-common-0.1",
     ],
+)
+
+third_party_rust_alias(
+    name = "digest",
+    actual = ":digest-0.11",
+    platforms = [
+        "linux-arm64",
+        "linux-x86_64",
+        "macos-arm64",
+        "macos-x86_64",
+        "windows-gnu",
+        "windows-msvc",
+    ],
+    visibility = ["PUBLIC"],
 )
 
 http_archive(
@@ -10940,6 +10939,7 @@ third_party_rust_library(
         "default",
         "mac",
         "oid",
+        "rand_core",
         "zeroize",
     ],
     named_deps = {
@@ -23290,7 +23290,7 @@ third_party_rust_library(
 
 third_party_rust_alias(
     name = "md-5",
-    actual = ":md-5-0.10",
+    actual = ":md-5-0.11",
     platforms = [
         "linux-arm64",
         "linux-x86_64",
@@ -23303,40 +23303,41 @@ third_party_rust_alias(
 )
 
 http_archive(
-    name = "md-5-0.10.6.crate",
-    sha256 = "d89e7ee0cfbedfc4da3340218492196241d89eefb6dab27de5df917a6d2e78cf",
-    size_bytes = 16161,
-    strip_prefix = "md-5-0.10.6",
-    urls = ["https://static.crates.io/crates/md-5/0.10.6/download"],
+    name = "md-5-0.11.0.crate",
+    sha256 = "69b6441f590336821bb897fb28fc622898ccceb1d6cea3fde5ea86b090c4de98",
+    size_bytes = 17404,
+    strip_prefix = "md-5-0.11.0",
+    urls = ["https://static.crates.io/crates/md-5/0.11.0/download"],
     visibility = [],
 )
 
 third_party_rust_library(
-    name = "md-5-0.10",
-    srcs = [":md-5-0.10.6.crate"],
+    name = "md-5-0.11",
+    srcs = [":md-5-0.11.0.crate"],
     crate = "md5",
-    crate_root = "md-5-0.10.6.crate/src/lib.rs",
-    edition = "2018",
+    crate_root = "md-5-0.11.0.crate/src/lib.rs",
+    edition = "2024",
     env = {
         "CARGO_BIN_NAME": "md5",
         "CARGO_CRATE_NAME": "md5",
-        "CARGO_MANIFEST_DIR": "md-5-0.10.6.crate",
+        "CARGO_MANIFEST_DIR": "md-5-0.11.0.crate",
         "CARGO_PKG_AUTHORS": "RustCrypto Developers",
         "CARGO_PKG_DESCRIPTION": "MD5 hash function",
         "CARGO_PKG_HOMEPAGE": "",
         "CARGO_PKG_NAME": "md-5",
         "CARGO_PKG_README": "README.md",
         "CARGO_PKG_REPOSITORY": "https://github.com/RustCrypto/hashes",
-        "CARGO_PKG_RUST_VERSION": "",
-        "CARGO_PKG_VERSION": "0.10.6",
+        "CARGO_PKG_RUST_VERSION": "1.85",
+        "CARGO_PKG_VERSION": "0.11.0",
         "CARGO_PKG_VERSION_MAJOR": "0",
-        "CARGO_PKG_VERSION_MINOR": "10",
-        "CARGO_PKG_VERSION_PATCH": "6",
+        "CARGO_PKG_VERSION_MINOR": "11",
+        "CARGO_PKG_VERSION_PATCH": "0",
         "CARGO_PKG_VERSION_PRE": "",
     },
     features = [
+        "alloc",
         "default",
-        "std",
+        "oid",
     ],
     platform = {
         "linux-arm64": dict(),
@@ -23349,7 +23350,7 @@ third_party_rust_library(
     visibility = [],
     deps = [
         ":cfg-if-1",
-        ":digest-0.10",
+        ":digest-0.11",
     ],
 )
 
@@ -30057,8 +30058,6 @@ third_party_rust_library(
         "linux-x86_64": dict(),
         "macos-arm64": dict(),
         "macos-x86_64": dict(),
-        "windows-gnu": dict(),
-        "windows-msvc": dict(),
     },
     visibility = [],
 )
@@ -37035,10 +37034,7 @@ third_party_rust_binary(
         "CARGO_PKG_VERSION_PRE": "",
     },
     named_deps = {
-        "digest_010": ":digest-0.10",
         "jemallocator": ":tikv-jemallocator-0.7",
-        "sha1_010": ":sha1-0.10",
-        "sha2_010": ":sha2-0.10",
     },
     platform = {
         "linux-arm64": dict(),
@@ -37107,6 +37103,7 @@ third_party_rust_binary(
         ":derivative-2",
         ":derive_builder-0.20",
         ":derive_more-2",
+        ":digest-0.11",
         ":dirs-6",
         ":dunce-1",
         ":either-1",
@@ -37175,7 +37172,7 @@ third_party_rust_binary(
         ":lsp-server-0.10",
         ":lsp-types-0.97",
         ":maplit-1",
-        ":md-5-0.10",
+        ":md-5-0.11",
         ":memchr-2",
         ":memfd-0.6",
         ":memmap2-0.9",
@@ -37255,6 +37252,8 @@ third_party_rust_binary(
         ":serde_json-1",
         ":serde_starlark-0.1",
         ":serde_with-3",
+        ":sha1-0.11",
+        ":sha2-0.11",
         ":shlex-2",
         ":similar-3",
         ":similar-asserts-2",
@@ -40675,20 +40674,6 @@ third_party_rust_library(
     ],
 )
 
-third_party_rust_alias(
-    name = "sha1-010",
-    actual = ":sha1-0.10",
-    platforms = [
-        "linux-arm64",
-        "linux-x86_64",
-        "macos-arm64",
-        "macos-x86_64",
-        "windows-gnu",
-        "windows-msvc",
-    ],
-    visibility = ["PUBLIC"],
-)
-
 http_archive(
     name = "sha1-0.10.7.crate",
     sha256 = "a978451301f4db1d02937a4ab3ccce137717b81826e79b7d49ffe3244a13c3b8",
@@ -40739,6 +40724,20 @@ third_party_rust_library(
         ":cpufeatures-0.2",
         ":digest-0.10",
     ],
+)
+
+third_party_rust_alias(
+    name = "sha1",
+    actual = ":sha1-0.11",
+    platforms = [
+        "linux-arm64",
+        "linux-x86_64",
+        "macos-arm64",
+        "macos-x86_64",
+        "windows-gnu",
+        "windows-msvc",
+    ],
+    visibility = ["PUBLIC"],
 )
 
 http_archive(
@@ -40838,8 +40837,8 @@ third_party_rust_library(
 )
 
 third_party_rust_alias(
-    name = "sha2-010",
-    actual = ":sha2-0.10",
+    name = "sha2",
+    actual = ":sha2-0.11",
     platforms = [
         "linux-arm64",
         "linux-x86_64",
@@ -40852,40 +40851,41 @@ third_party_rust_alias(
 )
 
 http_archive(
-    name = "sha2-0.10.9.crate",
-    sha256 = "a7507d819769d01a365ab707794a4084392c824f54a7a6a7862f8c3d0892b283",
-    size_bytes = 29271,
-    strip_prefix = "sha2-0.10.9",
-    urls = ["https://static.crates.io/crates/sha2/0.10.9/download"],
+    name = "sha2-0.11.1.crate",
+    sha256 = "47d7069beb7d6ac7b9acd1039986e73443f24234f41074da099d6f994ac9ad19",
+    size_bytes = 32748,
+    strip_prefix = "sha2-0.11.1",
+    urls = ["https://static.crates.io/crates/sha2/0.11.1/download"],
     visibility = [],
 )
 
 third_party_rust_library(
-    name = "sha2-0.10",
-    srcs = [":sha2-0.10.9.crate"],
+    name = "sha2-0.11",
+    srcs = [":sha2-0.11.1.crate"],
     crate = "sha2",
-    crate_root = "sha2-0.10.9.crate/src/lib.rs",
-    edition = "2018",
+    crate_root = "sha2-0.11.1.crate/src/lib.rs",
+    edition = "2024",
     env = {
         "CARGO_BIN_NAME": "sha2",
         "CARGO_CRATE_NAME": "sha2",
-        "CARGO_MANIFEST_DIR": "sha2-0.10.9.crate",
+        "CARGO_MANIFEST_DIR": "sha2-0.11.1.crate",
         "CARGO_PKG_AUTHORS": "RustCrypto Developers",
         "CARGO_PKG_DESCRIPTION": "Pure Rust implementation of the SHA-2 hash function family\nincluding SHA-224, SHA-256, SHA-384, and SHA-512.\n",
         "CARGO_PKG_HOMEPAGE": "",
         "CARGO_PKG_NAME": "sha2",
         "CARGO_PKG_README": "README.md",
         "CARGO_PKG_REPOSITORY": "https://github.com/RustCrypto/hashes",
-        "CARGO_PKG_RUST_VERSION": "",
-        "CARGO_PKG_VERSION": "0.10.9",
+        "CARGO_PKG_RUST_VERSION": "1.88",
+        "CARGO_PKG_VERSION": "0.11.1",
         "CARGO_PKG_VERSION_MAJOR": "0",
-        "CARGO_PKG_VERSION_MINOR": "10",
-        "CARGO_PKG_VERSION_PATCH": "9",
+        "CARGO_PKG_VERSION_MINOR": "11",
+        "CARGO_PKG_VERSION_PATCH": "1",
         "CARGO_PKG_VERSION_PRE": "",
     },
     features = [
+        "alloc",
         "default",
-        "std",
+        "oid",
     ],
     platform = {
         "linux-arm64": dict(),
@@ -40898,8 +40898,8 @@ third_party_rust_library(
     visibility = [],
     deps = [
         ":cfg-if-1",
-        ":cpufeatures-0.2",
-        ":digest-0.10",
+        ":cpufeatures-0.3",
+        ":digest-0.11",
     ],
 )
 
@@ -49633,10 +49633,6 @@ third_party_rust_library(
     platform = {
         "linux-arm64": dict(),
         "linux-x86_64": dict(),
-        "macos-arm64": dict(),
-        "macos-x86_64": dict(),
-        "windows-gnu": dict(),
-        "windows-msvc": dict(),
     },
     visibility = [],
 )

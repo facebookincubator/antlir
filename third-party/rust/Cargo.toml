@@ -80,7 +80,7 @@ debugserver-types = { version = "=0.5.0", default-features = false }
 derivative = { version = "=2.2.0", default-features = false }
 derive_builder = { version = "=0.20.2", features = ["alloc"], default-features = false }
 derive_more = { version = "=2.1.1", features = ["add", "add_assign", "as_ref", "constructor", "debug", "deref", "deref_mut", "display", "eq", "error", "from", "from_str", "full", "index", "index_mut", "into", "into_iterator", "is_variant", "mul", "mul_assign", "not", "std", "sum", "try_from", "try_into", "try_unwrap", "unwrap"] }
-digest-010 = { package = "digest", version = "=0.10.7", features = ["alloc", "core-api", "rand_core", "std"] }
+digest = { version = "=0.11.3", features = ["alloc", "rand_core"] }
 dirs = { version = "=6.0.0", default-features = false }
 dunce = { version = "=1.0.5", default-features = false }
 either = { version = "=1.18.0", features = ["std", "use_std"] }
@@ -150,7 +150,7 @@ lru = { version = "=0.18.4", default-features = false }
 lsp-server = { version = "=0.10.0", default-features = false }
 lsp-types = "=0.97.0"
 maplit = { version = "=1.0.2", default-features = false }
-md-5 = { version = "=0.10.6", features = ["std"] }
+md-5 = "=0.11.0"
 memchr = { version = "=2.8.3", features = ["alloc", "std"] }
 memfd = { version = "=0.6.6", default-features = false }
 memmap2 = { version = "=0.9.11", default-features = false }
@@ -230,8 +230,8 @@ serde = { version = "=1.0.229", features = ["alloc", "derive", "rc", "std"] }
 serde_json = { version = "=1.0.151", features = ["alloc", "float_roundtrip", "raw_value", "std", "unbounded_depth"] }
 serde_starlark = "=0.1.19"
 serde_with = { version = "=3.23.0", features = ["alloc", "hex", "macros", "std"] }
-sha1-010 = { package = "sha1", version = "=0.10.7", features = ["std"] }
-sha2-010 = { package = "sha2", version = "=0.10.9", features = ["std"] }
+sha1 = "=0.11.0"
+sha2 = "=0.11.1"
 shlex = { version = "=2.0.1", features = ["std"] }
 similar = { version = "=3.2.0", features = ["bytes", "inline", "std", "text", "unicode"] }
 similar-asserts = "=2.0.0"

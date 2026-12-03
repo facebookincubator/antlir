@@ -37,7 +37,7 @@ rust_binary(
         "retry",
         "serde",
         "serde_json",
-        "sha2-010",
+        "sha2",
         "strum",
         "tempfile",
         "thiserror",

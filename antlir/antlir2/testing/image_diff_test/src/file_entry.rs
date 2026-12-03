@@ -104,7 +104,7 @@ impl FileEntry {
             hasher.update(&contents);
             (
                 String::from_utf8(contents).ok(),
-                Some(format!("{:x}", hasher.finalize())),
+                Some(hex::encode(hasher.finalize())),
             )
         } else {
             (None, None)

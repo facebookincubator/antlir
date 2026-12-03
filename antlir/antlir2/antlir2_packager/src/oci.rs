@@ -375,7 +375,16 @@ impl Oci {
             let mut uncompressed_tar =
                 BufReader::new(File::open(&delta.tar).context("while opening uncompressed tar")?);
             let mut hasher = Sha256::new();
-            std::io::copy(&mut uncompressed_tar, &mut hasher).context("while hashing tar")?;
+            let mut buf = [0; 64 * 1024];
+            loop {
+                let n = uncompressed_tar
+                    .read(&mut buf)
+                    .context("while hashing tar")?;
+                if n == 0 {
+                    break;
+                }
+                hasher.update(&buf[..n]);
+            }
             let layer_hash = hex::encode(hasher.finalize());
             rootfs_digest_chain.push(format!("sha256:{layer_hash}"));
         }

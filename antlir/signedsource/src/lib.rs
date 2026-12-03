@@ -23,7 +23,7 @@ pub fn sign(src: &str) -> Result<String> {
     if !src.contains(TOKEN) {
         return Err(Error::MissingToken);
     }
-    let md5hex = format!("SignedSource<<{:x}>>", Md5::digest(src));
+    let md5hex = format!("SignedSource<<{}>>", hex::encode(Md5::digest(src)));
     Ok(src.replace(TOKEN, &md5hex))
 }
 
