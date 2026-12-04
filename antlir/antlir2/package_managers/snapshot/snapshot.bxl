@@ -156,6 +156,7 @@ def _prepare_impl(ctx: bxl.Context):
 
             targets_config.append({
                 "arches": arches,
+                "attrs": snapshottable.attrs,
                 "buck_package": buck_package,
                 "kind": "yum",
                 "package_subtargets": snapshottable.package_subtargets,
@@ -178,6 +179,7 @@ def _prepare_impl(ctx: bxl.Context):
 
             targets_config.append({
                 "architectures": snapshottable.arches,
+                "attrs": snapshottable.attrs,
                 "buck_package": buck_package,
                 "components": components,
                 "distribution": deb_info.distribution,

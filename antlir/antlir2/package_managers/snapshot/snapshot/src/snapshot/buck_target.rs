@@ -62,6 +62,15 @@ pub struct YumRepo {
     pub snapshot_source: Option<Label>,
     pub snapshot_storage: BTreeMap<String, String>,
     pub visibility: Vec<String>,
+    /// Extra rule attrs serialized verbatim into the generated
+    /// target, from `SnapshottableInfo.attrs`. Keys are rule attr
+    /// names; values are JSON values. The snapshotter does not
+    /// interpret or store them. Skipped by serde so the struct
+    /// still renders as a rule call; `render_target` splices the
+    /// entries in. Flattened on deserialize so reading a generated
+    /// file back keeps them.
+    #[serde(default, skip_serializing, flatten)]
+    pub attrs: BTreeMap<String, serde_json::Value>,
 }
 
 /// Architectures whose packages are identical modulo the arch suffix.
@@ -298,40 +307,65 @@ fn indent_members_expr(expr: &str) -> String {
     indented
 }
 
+/// Render one `attrs` entry as a rule kwarg line: the JSON value
+/// serialized to its Starlark literal form.
+fn attrs_starlark(
+    attrs: &BTreeMap<String, serde_json::Value>,
+) -> Result<String, buck_targets::Error> {
+    let mut out = String::new();
+    for (key, value) in attrs {
+        let expr = buck_targets::serde_starlark::to_string(value)?;
+        out.push_str(&format!("    {key} = {},\n", expr.trim()));
+    }
+    Ok(out)
+}
+
 /// Render a target struct with serde, then splice in the manually
 /// rendered members attr (skipped by serde) when non-empty: the
 /// compressed form when [`compress_members`] renders smaller,
 /// otherwise the plain `members` list (see `members_starlark`).
+/// `attrs` entries (skipped by serde so the struct still renders
+/// as a rule call, flattened back in on deserialize) are spliced
+/// in after the members attr.
 fn render_target<T: Serialize>(
     target: &T,
     members: &BTreeMap<String, String>,
     arch_names: &MemberArchNames,
+    attrs: &BTreeMap<String, serde_json::Value>,
 ) -> Result<String, buck_targets::Error> {
     let rendered = buck_targets::serde_starlark::to_string(target)?;
-    if members.is_empty() {
+    let extra_attrs = attrs_starlark(attrs)?;
+    if members.is_empty() && extra_attrs.is_empty() {
         return Ok(rendered);
     }
-    let plain = members_starlark(members)?;
-    let compressed = members_compressed_starlark(members, arch_names)?;
-    let (attr, expr) = match (plain, compressed) {
-        (Some(p), Some(c)) if c.len() < p.len() => ("members_compressed", c),
-        (Some(p), _) => ("members", p),
-        (None, Some(c)) => ("members_compressed", c),
-        (None, None) => return Ok(rendered),
+    let members_attr = if members.is_empty() {
+        None
+    } else {
+        let plain = members_starlark(members)?;
+        let compressed = members_compressed_starlark(members, arch_names)?;
+        match (plain, compressed) {
+            (Some(p), Some(c)) if c.len() < p.len() => Some(("members_compressed", c)),
+            (Some(p), _) => Some(("members", p)),
+            (None, Some(c)) => Some(("members_compressed", c)),
+            (None, None) => None,
+        }
     };
     let body = rendered.trim_end();
     let Some(body) = body.strip_suffix(')') else {
         return Ok(rendered);
     };
-    Ok(format!(
-        "{body}    {attr} = {},\n)\n",
-        indent_members_expr(&expr)
-    ))
+    let mut out = String::from(body);
+    if let Some((attr, expr)) = members_attr {
+        out.push_str(&format!("    {attr} = {},\n", indent_members_expr(&expr)));
+    }
+    out.push_str(&extra_attrs);
+    out.push_str(")\n");
+    Ok(out)
 }
 
 impl buck_targets::ToStarlark for YumRepo {
     fn to_starlark(&self) -> Result<String, buck_targets::Error> {
-        render_target(self, &self.members, &YUM_ARCH_NAMES)
+        render_target(self, &self.members, &YUM_ARCH_NAMES, &self.attrs)
     }
 }
 
@@ -388,11 +422,20 @@ pub struct DebSuite {
     pub snapshot_source: Option<Label>,
     pub snapshot_storage: BTreeMap<String, String>,
     pub visibility: Vec<String>,
+    /// Extra rule attrs serialized verbatim into the generated
+    /// target, from `SnapshottableInfo.attrs`. Keys are rule attr
+    /// names; values are JSON values. The snapshotter does not
+    /// interpret or store them. Skipped by serde so the struct
+    /// still renders as a rule call; `render_target` splices the
+    /// entries in. Flattened on deserialize so reading a generated
+    /// file back keeps them.
+    #[serde(default, skip_serializing, flatten)]
+    pub attrs: BTreeMap<String, serde_json::Value>,
 }
 
 impl buck_targets::ToStarlark for DebSuite {
     fn to_starlark(&self) -> Result<String, buck_targets::Error> {
-        render_target(self, &self.members, &DEB_ARCH_NAMES)
+        render_target(self, &self.members, &DEB_ARCH_NAMES, &self.attrs)
     }
 }
 
@@ -542,9 +585,21 @@ mod tests {
             snapshot_source: None,
             snapshot_storage: storage_map(),
             visibility: vec!["PUBLIC".to_owned()],
+            attrs: BTreeMap::from([(
+                "gpg_keys".to_owned(),
+                serde_json::json!([
+                    "fbcode//antlir/rpm/facebook:fb_repo_gpg_keys/RPM-GPG-KEY-Test"
+                ]),
+            )]),
         };
         let starlark = repo.to_starlark().expect("renders");
         assert!(starlark.contains("repo("), "should be repo rule");
+        assert!(
+            starlark.contains(
+                "gpg_keys = [\"fbcode//antlir/rpm/facebook:fb_repo_gpg_keys/RPM-GPG-KEY-Test\"]"
+            ),
+            "attrs gpg keys should serialize into the generated target: {starlark}"
+        );
         assert!(starlark.contains("name = \"my-repo\""), "name");
         assert!(starlark.contains("arches = ["), "arches");
         assert!(starlark.contains("baseurl ="), "baseurl");
@@ -571,6 +626,38 @@ mod tests {
         assert!(
             !starlark.contains("members"),
             "empty members should be omitted"
+        );
+    }
+
+    #[test]
+    fn yum_repo_attrs_round_trip_through_json() {
+        // The JSON shape `load_targets.bxl` emits for a generated
+        // target: rule attrs at top level, with extra attrs as
+        // additional keys. Flattened deserialize must capture them
+        // back into `attrs` so a read-back target re-renders them.
+        let wire = serde_json::json!({
+            "name": "my-repo",
+            "arches": ["x86_64"],
+            "baseurl": "https://example.com/{arch}/",
+            "index_checksums": {"sha256": "a".repeat(64)},
+            "snapshot_storage": {"type": "manifold"},
+            "visibility": ["PUBLIC"],
+            "gpg_keys": ["fbcode//antlir/rpm/facebook:fb_repo_gpg_keys/RPM-GPG-KEY-Test"],
+        });
+        let repo: YumRepo = serde_json::from_value(wire).expect("deserializes");
+        assert_eq!(
+            repo.attrs.get("gpg_keys"),
+            Some(&serde_json::json!([
+                "fbcode//antlir/rpm/facebook:fb_repo_gpg_keys/RPM-GPG-KEY-Test"
+            ])),
+            "extra keys land in attrs"
+        );
+        let starlark = repo.to_starlark().expect("renders");
+        assert!(
+            starlark.contains(
+                "gpg_keys = [\"fbcode//antlir/rpm/facebook:fb_repo_gpg_keys/RPM-GPG-KEY-Test\"]"
+            ),
+            "read-back target re-renders attrs: {starlark}"
         );
     }
 
@@ -605,6 +692,7 @@ mod tests {
             snapshot_source: None,
             snapshot_storage: storage_map(),
             visibility: vec!["PUBLIC".to_owned()],
+            attrs: BTreeMap::new(),
         };
         let starlark = repo.to_starlark().expect("renders");
         assert!(starlark.contains("select("), "should be select");
@@ -648,10 +736,15 @@ mod tests {
             snapshot_source: None,
             snapshot_storage: storage_map(),
             visibility: vec!["PUBLIC".to_owned()],
+            attrs: BTreeMap::from([("extra_note".to_owned(), serde_json::json!("from attrs"))]),
         };
         let starlark = suite.to_starlark().expect("renders");
         assert!(starlark.contains("suite("), "suite rule");
         assert!(starlark.contains("archive_url ="), "archive_url");
+        assert!(
+            starlark.contains("extra_note = \"from attrs\""),
+            "attrs should serialize into the generated target: {starlark}"
+        );
         assert!(
             starlark.contains("deadbeef"),
             "checksum should contain the hex pattern"
@@ -696,6 +789,7 @@ mod tests {
             snapshot_source: None,
             snapshot_storage: storage_map(),
             visibility: vec!["PUBLIC".to_owned()],
+            attrs: BTreeMap::new(),
         };
         let starlark = suite.to_starlark().expect("renders");
         // Both binary arches present: members render compressed, with
@@ -753,6 +847,7 @@ mod tests {
             snapshot_source: None,
             snapshot_storage: storage_map(),
             visibility: vec!["PUBLIC".to_owned()],
+            attrs: BTreeMap::new(),
         };
         let starlark = repo.to_starlark().expect("renders");
         // Compressed groups sit at indent 2 and the dict closes at
@@ -965,6 +1060,7 @@ mod tests {
             snapshot_source: None,
             snapshot_storage: storage_map(),
             visibility: vec!["PUBLIC".to_owned()],
+            attrs: BTreeMap::new(),
         };
         let starlark = repo.to_starlark().expect("renders");
         let alpha_pos = starlark.find("alpha").expect("alpha");

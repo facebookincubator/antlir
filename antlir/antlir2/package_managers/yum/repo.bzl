@@ -25,6 +25,8 @@ _SNAPSHOT_CACHE_BUSTER = read_config("antlir_snapshot", "cache_buster", "")
 YumRepoInfo = provider(
     fields = {
         "baseurl": str,
+        # GPG key artifacts this repo's packages are signed with.
+        "gpg_keys": list[Artifact],
         # Member .rpm artifacts keyed by `{name}_{version}_{arch}`. This is
         # the view for the current analysis arch: only members for this
         # arch (plus arch-independent ones like `noarch`) are present.
@@ -178,6 +180,13 @@ def _repo_impl(ctx: AnalysisContext) -> list[Provider]:
     )
     member_subtargets = {nevra: [DefaultInfo(out)] for nevra, out in member_outputs.items()}
 
+    # GPG keys are references to targets already in the repo, not
+    # snapshotted blobs: carry only their labels, via the generic
+    # `attrs`, so the generated target keeps referencing them.
+    attrs = {}
+    if ctx.attrs.gpg_keys:
+        attrs["gpg_keys"] = [str(dep.label.raw_target()) for dep in ctx.attrs.gpg_keys]
+
     return [
         DefaultInfo(
             sub_targets = {
@@ -194,6 +203,7 @@ def _repo_impl(ctx: AnalysisContext) -> list[Provider]:
         ),
         YumRepoInfo(
             baseurl = baseurl,
+            gpg_keys = [dep[DefaultInfo].default_outputs[0] for dep in ctx.attrs.gpg_keys],
             members = member_outputs,
             packages_json = repodata.packages_json,
         ),
@@ -202,6 +212,7 @@ def _repo_impl(ctx: AnalysisContext) -> list[Provider]:
             packages_indexes = [repodata.packages_json],
             packages_baseurl = baseurl,
             arches = ctx.attrs.arches,
+            attrs = attrs,
             package_subtargets = aliases,
             snapshot_storage = ctx.attrs.snapshot_storage,
             snapshot_buck_file = ctx.attrs.snapshot_buck_file,
@@ -217,6 +228,11 @@ _repo = rule(
             doc = "Architectures this repo supports (used as `{arch}` placeholder values).",
         ),
         "baseurl": attrs.string(),
+        "gpg_keys": attrs.list(
+            attrs.dep(),
+            default = [],
+            doc = "GPG key targets (e.g. from `fbcode//antlir/rpm/facebook:fb_repo_gpg_keys/...`) that this repo's packages are signed with. Exposed via `YumRepoInfo` and referenced by generated targets via `SnapshottableInfo.attrs`.",
+        ),
         "index_checksums": attrs.dict(
             attrs.string(),
             attrs.string(),

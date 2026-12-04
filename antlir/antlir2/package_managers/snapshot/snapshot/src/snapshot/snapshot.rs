@@ -69,6 +69,12 @@ struct TargetConfig {
     snapshot_storage: StorageConfig,
     #[serde(default)]
     package_subtargets: Vec<String>,
+    /// Extra rule attrs serialized verbatim into the generated
+    /// target, from `SnapshottableInfo.attrs`. JSON values keyed by
+    /// attr name (e.g. yum `gpg_keys` labels). The snapshotter does
+    /// not interpret or store them.
+    #[serde(default)]
+    attrs: BTreeMap<String, serde_json::Value>,
     // Original label of the target being snapshotted, e.g.
     // "fbcode//antlir/antlir2/package_managers/yum:kernel-6.13.2-0_fbk7"
     #[serde(default)]
@@ -918,6 +924,7 @@ fn generate_yum_target(
         snapshot_source,
         snapshot_storage: storage_map,
         visibility: vec!["PUBLIC".to_owned()],
+        attrs: target.attrs.clone(),
     };
 
     Ok(DescribedTarget {
@@ -956,6 +963,7 @@ fn generate_deb_target(
         snapshot_source,
         snapshot_storage: storage_map,
         visibility: vec!["PUBLIC".to_owned()],
+        attrs: target.attrs.clone(),
     };
 
     Ok(DescribedTarget {

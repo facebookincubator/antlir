@@ -16,6 +16,14 @@ SnapshottableInfo = provider(
         #    `architectures` attr on the regenerated `suite()` call so the
         #    snapshotted target re-snapshots identically.
         "arches": list[str],
+        # Extra rule attributes to serialize verbatim into the
+        # generated target, as JSON values keyed by attr name
+        # (strings, lists, dicts, numbers, booleans). The
+        # snapshotter does not interpret or store them; managers
+        # use this for target-specific data that is only a
+        # reference to something already in the repo, e.g. yum
+        # `gpg_keys` labels. Empty by default.
+        "attrs": provider_field(dict[str, typing.Any], default = {}),
         # Deb only: file listing the `{name}_{version}_{arch}` packages to
         # upload, one per line. Without it every package is uploaded.
         "members_allowlist": provider_field(Artifact | None, default = None),
