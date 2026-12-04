@@ -3,7 +3,7 @@
 # This source code is licensed under the MIT license found in the
 # LICENSE file in the root directory of this source tree.
 
-load("//antlir/antlir2/bzl:platform.bzl", "rule_with_default_target_platform")
+load("//antlir/antlir2/bzl:platform.bzl", "arch_to_platform", "rule_with_default_target_platform")
 load("//antlir/antlir2/package_managers/snapshot:download.bzl", "download")
 load("//antlir/antlir2/package_managers/snapshot:download_from_index.bzl", "download_from_index")
 load(
@@ -271,4 +271,28 @@ _repo = rule(
     },
 )
 
-repo = rule_with_default_target_platform(_repo)
+_repo_with_default_target_platform = rule_with_default_target_platform(_repo)
+
+def repo(name, arches = None, **kwargs):
+    """Wrap `_repo`, deriving `compatible_with` from `arches`.
+
+    Repos that only exist for one arch (e.g. a one-branch `baseurl`
+    `select()`) are skipped on other arches instead of failing
+    their analysis there. An explicit `compatible_with` is left
+    alone, and `arches` given as a `select()` keeps the target
+    compatible everywhere.
+    """
+    if type(arches) == "list" and "compatible_with" not in kwargs:
+        constraints = []
+        for arch in arches:
+            if arch in ("aarch64", "x86_64"):
+                constraints.append(arch_to_platform(arch))
+            else:
+                constraints = []
+                break
+        if constraints:
+            kwargs["compatible_with"] = constraints
+    if arches == None:
+        _repo_with_default_target_platform(name = name, **kwargs)
+    else:
+        _repo_with_default_target_platform(name = name, arches = arches, **kwargs)
