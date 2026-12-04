@@ -33,6 +33,7 @@ pub struct Btrfs {
     free_mb: Option<u64>,
     size_mb: Option<u64>,
     label: Option<String>,
+    metadata_profile: Option<String>,
     seed_device: bool,
     default_subvol: Option<PathBuf>,
     subvols: BTreeMap<PathBuf, Subvol>,
@@ -106,6 +107,9 @@ impl Btrfs {
         }
         if let Some(label) = &self.label {
             mkfs.arg("--label").arg(label);
+        }
+        if let Some(profile) = &self.metadata_profile {
+            mkfs.arg("--metadata").arg(profile);
         }
         mkfs.arg("--rootdir").arg("/__antlir2__/root");
         if let Some(size_mb) = self.size_mb {

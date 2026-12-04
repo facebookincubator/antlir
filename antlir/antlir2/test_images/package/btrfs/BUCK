@@ -90,6 +90,7 @@ SIZE_MB = 2048
         exec_mode = options.get("exec_mode"),
         free_mb = options.get("free_mb"),
         label = label,
+        metadata_profile = options.get("metadata_profile"),
         seed_device = options.get("seed_device", False),
         size_mb = options.get("size_mb"),
         subvols = {
@@ -104,6 +105,7 @@ SIZE_MB = 2048
         ("btrfs-seed", "seed", {"seed_device": True}),
         ("btrfs-free-space", "free-space", {"free_mb": FREE_MB}),
         ("btrfs-sized", "sized", {"size_mb": SIZE_MB}),
+        ("btrfs-metadata-single", "metadata-single", {"metadata_profile": "single"}),
         ("btrfs-cad-stack", "mylabel", {"working_format": "cad-stack"}),
         ("btrfs-cad-stack-remote", "mylabel", {"exec_mode": "force-remote", "working_format": "cad-stack"}),
     ]
@@ -145,6 +147,7 @@ python_unittest(
         "FREE_SPACE": "$(location :btrfs-free-space)",
         "HOIST": "$(location :hoist-foo)",
         "HOIST_CAD_STACK": "$(location :hoist-foo-cad-stack)",
+        "METADATA_SINGLE": "$(location :btrfs-metadata-single)",
         "PACKAGER": "$(exe //antlir/antlir2/antlir2_packager:antlir2-packager)",
         "SEED": "$(location :btrfs-seed)",
         "SIMPLE": "$(location :btrfs)",

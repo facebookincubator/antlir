@@ -90,6 +90,25 @@ class Test(unittest.TestCase):
         )
         self.assertNotIn("SEEDING", proc.stdout)
 
+    def test_metadata_profile(self) -> None:
+        for image, profile in (("SIMPLE", "DUP"), ("METADATA_SINGLE", "single")):
+            with self.subTest(image=image):
+                proc = subprocess.run(
+                    [
+                        "btrfs",
+                        "inspect-internal",
+                        "dump-tree",
+                        "-t",
+                        "chunk",
+                        os.environ[image],
+                    ],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+                profiles = set(re.findall(r"type METADATA\|(\w+)", proc.stdout))
+                self.assertEqual(profiles, {profile}, proc.stdout)
+
     def test_free_space(self) -> None:
         proc = subprocess.run(
             ["btrfs", "filesystem", "show", os.environ["FREE_SPACE"], "--raw"],

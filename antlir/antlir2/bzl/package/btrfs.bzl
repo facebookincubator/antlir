@@ -26,6 +26,7 @@ def _impl(ctx: AnalysisContext) -> list[Provider]:
                 "default_subvol": ctx.attrs.default_subvol,
                 "free_mb": ctx.attrs.free_mb,
                 "label": ctx.attrs.label,
+                "metadata_profile": ctx.attrs.metadata_profile,
                 "seed_device": ctx.attrs.seed_device,
                 "size_mb": ctx.attrs.size_mb,
                 "subvols": {
@@ -74,6 +75,11 @@ _btrfs = rule(
         "free_mb": attrs.option(attrs.int(), default = None),
         "label": attrs.option(attrs.string(), default = None),
         "labels": attrs.list(attrs.string(), default = []),
+        "metadata_profile": attrs.option(
+            attrs.enum(["single", "dup"]),
+            default = None,
+            doc = "Metadata block group profile. Defaults to mkfs.btrfs's choice (dup on a single device).",
+        ),
         "seed_device": attrs.bool(default = False),
         "size_mb": attrs.option(
             attrs.int(),
