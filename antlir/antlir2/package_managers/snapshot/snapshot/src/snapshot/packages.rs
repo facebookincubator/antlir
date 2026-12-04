@@ -545,7 +545,14 @@ impl Downloader {
             return Ok(Some(copied));
         }
 
-        let download_url = format!("{}/{}", base_url.trim_end_matches('/'), entry.filename);
+        // `base_url` conventionally ends with `/` and some repos
+        // publish filenames with a leading `/`; collapse both so the
+        // result never contains `//` (some proxies reject that).
+        let download_url = format!(
+            "{}/{}",
+            base_url.trim_end_matches('/'),
+            entry.filename.trim_start_matches('/')
+        );
         debug!(
             filename = entry.filename,
             download_url, "downloading package blob"
