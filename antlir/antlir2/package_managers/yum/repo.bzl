@@ -312,3 +312,47 @@ def repo(name, arches = None, **kwargs):
         _repo_with_default_target_platform(name = name, **kwargs)
     else:
         _repo_with_default_target_platform(name = name, arches = arches, **kwargs)
+
+YumRepoSetInfo = provider(
+    fields = {
+        # Member repos keyed by target name.
+        "repos": dict[str, YumRepoInfo],
+    }
+)
+
+def _repo_set_impl(ctx: AnalysisContext) -> list[Provider]:
+    repos = {}
+
+    def _add(name, info):
+        if name in repos:
+            fail("repo '{}' found twice in repo_set".format(name))
+        repos[name] = info
+
+    for dep in ctx.attrs.repos:
+        _add(dep.label.name, dep[YumRepoInfo])
+    for dep in ctx.attrs.repo_sets:
+        for name, info in dep[YumRepoSetInfo].repos.items():
+            _add(name, info)
+    return [
+        DefaultInfo(),
+        YumRepoSetInfo(repos = repos),
+    ]
+
+_repo_set = rule(
+    impl = _repo_set_impl,
+    attrs = {
+        "repo_sets": attrs.list(
+            attrs.dep(providers = [YumRepoSetInfo]),
+            default = [],
+            doc = "Other repo_sets whose members are folded into this one.",
+        ),
+        "repos": attrs.list(
+            attrs.dep(providers = [YumRepoInfo]),
+            default = [],
+            doc = "The `repo()` targets in this set.",
+        ),
+    },
+    doc = "Collect a set of repos into a single easy-to-use rule",
+)
+
+repo_set = rule_with_default_target_platform(_repo_set)
