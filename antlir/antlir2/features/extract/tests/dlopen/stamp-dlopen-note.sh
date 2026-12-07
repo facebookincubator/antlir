@@ -22,6 +22,7 @@ pad=$(( (4 - descsz % 4) % 4 ))
 
 for lib in /usr/lib64/systemd/libsystemd-shared-*.so; do
   objcopy \
+    --remove-section .note.dlopen \
     --add-section .note.dlopen="$note" \
     --set-section-flags .note.dlopen=alloc,readonly \
     "$lib"
