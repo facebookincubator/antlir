@@ -11,6 +11,7 @@ rust_binary(
         "cap-std",
         "clap",
         "colored",
+        "serde",
         "serde_json",
         "tempfile",
         "thiserror",

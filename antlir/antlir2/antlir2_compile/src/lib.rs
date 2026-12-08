@@ -43,6 +43,10 @@ pub enum Error {
     #[error("extract has conflict: want to install a different version of {0:?}")]
     ExtractConflict(PathBuf),
     #[error(
+        "feature requested compile outputs {0:?} but does not implement `compile_with_outputs`"
+    )]
+    UnhandledCompileOutputs(Vec<String>),
+    #[error(
         "Building this image required execution of a cross-arch binary that \
         could not be done on this host. {what_failed} \
         If on Sandcastle, this capability can be added to a job to require this \
@@ -101,6 +105,11 @@ pub struct CompilerContext {
     /// Open fd to the image root directory
     root: Dir,
     plans: HashMap<String, serde_json::Value>,
+    /// Compile outputs requested by features in this phase, keyed first
+    /// by feature instance id and then by output name. These are buck
+    /// output artifacts that the compile action is responsible for
+    /// writing; they are not paths inside the image.
+    compile_outputs: HashMap<String, HashMap<String, PathBuf>>,
     /// Whether files copied into the image from the build host take the
     /// source's times. Not when the layer records modification times
     /// (cad-stack), as the host's would make it differ from build to build.
@@ -122,6 +131,7 @@ impl CompilerContext {
         target_arch: Arch,
         root: PathBuf,
         plans: HashMap<String, serde_json::Value>,
+        compile_outputs: HashMap<String, HashMap<String, PathBuf>>,
         copy_host_times: bool,
     ) -> Result<Self> {
         let root_fd = Dir::open_ambient_dir(&root, cap_std::ambient_authority())?;
@@ -131,6 +141,7 @@ impl CompilerContext {
             root_path: root,
             root: root_fd,
             plans,
+            compile_outputs,
             copy_host_times,
         })
     }
@@ -164,6 +175,12 @@ impl CompilerContext {
         T: DeserializeOwned,
     {
         self.plans.get(id).cloned().map(serde_json::from_value)
+    }
+
+    /// Compile outputs requested by the feature instance with this id,
+    /// keyed by output name.
+    pub fn compile_outputs(&self, feature_id: &str) -> Option<&HashMap<String, PathBuf>> {
+        self.compile_outputs.get(feature_id)
     }
 
     /// Join a (possibly absolute) path with the root directory of the image
@@ -290,6 +307,27 @@ enum ResolveMode {
 
 pub trait CompileFeature {
     fn compile(&self, ctx: &CompilerContext) -> Result<()>;
+
+    /// Compile this feature, with the compile outputs it requested (see
+    /// `FeatureAnalysis.compile_output_names`) keyed by output name.
+    ///
+    /// The default implementation calls `compile` when no outputs were
+    /// requested, and fails when outputs were requested, so only
+    /// features that write compile outputs need to override this
+    /// method.
+    fn compile_with_outputs(
+        &self,
+        ctx: &CompilerContext,
+        compile_outputs: &HashMap<String, PathBuf>,
+    ) -> Result<()> {
+        if compile_outputs.is_empty() {
+            self.compile(ctx)
+        } else {
+            let mut names: Vec<String> = compile_outputs.keys().cloned().collect();
+            names.sort();
+            Err(Error::UnhandledCompileOutputs(names))
+        }
+    }
 }
 
 static_assertions::assert_obj_safe!(CompileFeature);
@@ -318,6 +356,62 @@ impl CompileFeature for Feature {
     fn compile(&self, ctx: &CompilerContext) -> Result<()> {
         let func = self.plugin()?.as_compile_feature_fn()?;
         let feat = func(self)?;
-        feat.compile(ctx)
+        let empty = HashMap::new();
+        let compile_outputs = ctx.compile_outputs(&self.id).unwrap_or(&empty);
+        feat.compile_with_outputs(ctx, compile_outputs)
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use std::collections::HashMap;
+    use std::path::PathBuf;
+    use std::str::FromStr;
+
+    use super::Arch;
+    use super::CompileFeature;
+    use super::CompilerContext;
+    use super::Error;
+    use super::Result;
+
+    struct Dummy;
+
+    impl CompileFeature for Dummy {
+        fn compile(&self, _ctx: &CompilerContext) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    fn ctx() -> CompilerContext {
+        CompilerContext::new(
+            super::Label::from_str("fbcode//antlir/antlir2:layer").expect("label parses"),
+            Arch::X86_64,
+            PathBuf::from("/"),
+            HashMap::new(),
+            HashMap::new(),
+            false,
+        )
+        .expect("context creates")
+    }
+
+    #[test]
+    fn compile_with_outputs_default() {
+        let ctx = ctx();
+        let dummy = Dummy;
+
+        assert!(dummy.compile_with_outputs(&ctx, &HashMap::new()).is_ok());
+
+        let outputs = HashMap::from([("resources".to_string(), PathBuf::from("/out/resources"))]);
+        let err = dummy
+            .compile_with_outputs(&ctx, &outputs)
+            .expect_err("unhandled outputs must fail");
+        assert!(
+            matches!(
+                err,
+                Error::UnhandledCompileOutputs(ref names)
+                if names == &vec!["resources".to_string()]
+            ),
+            "unexpected error: {err}"
+        );
     }
 }

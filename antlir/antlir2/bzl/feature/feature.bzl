@@ -395,7 +395,7 @@ def reduce_features(features: list[feature_record | typing.Any]) -> list[feature
 
     return output + reducing.values()
 
-def as_json_for_depgraph(feature: feature_record | typing.Any) -> struct:
+def as_json_for_depgraph(feature: feature_record | typing.Any, id: str = "") -> struct:
     return struct(
         # serializing feature.analysis as a whole would cause tons of
         # unnecessary inputs to be materialized, so only analysis.data
@@ -405,4 +405,8 @@ def as_json_for_depgraph(feature: feature_record | typing.Any) -> struct:
         label = feature.label,
         # this is a ProvidersLabel that needs explicit conversion to a string
         plugin = str(feature.plugin),
+        # Identity of this feature instance, assigned by the layer rule
+        # (see analyze_features). Empty outside a layer build, where no
+        # per-instance data needs to be matched back to a feature.
+        id = id,
     )

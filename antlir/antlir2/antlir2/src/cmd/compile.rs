@@ -33,6 +33,7 @@ use cap_std::ambient_authority;
 use cap_std::fs::Dir;
 use clap::Parser;
 use json_arg::JsonFile;
+use serde::Deserialize;
 use tempfile::TempDir;
 use tracing::debug;
 use tracing::trace;
@@ -86,6 +87,41 @@ pub(crate) struct Compile {
     #[clap(long)]
     /// Pre-computed plans for this compilation phase
     plans: JsonFile<HashMap<String, PathBuf>>,
+
+    #[clap(long)]
+    /// Struct holding the compile outputs requested by this phase's
+    /// features (see FeatureAnalysis.compile_output_names), passed to
+    /// the compile action only. Each entry names the id of the feature
+    /// instance that requested it, an output name, and the buck-out
+    /// path of the artifact the compile action is responsible for
+    /// writing. The paths are grouped by feature instance id and stored
+    /// in the CompilerContext, so each feature receives exactly the
+    /// outputs it requested when it is compiled.
+    compile_outputs: Option<JsonFile<Vec<CompileOutput>>>,
+}
+
+/// One entry of the struct passed to the compile action holding a
+/// compile output requested by a feature.
+#[derive(Debug, Clone, Deserialize)]
+struct CompileOutput {
+    /// Id of the feature instance that requested this output, as
+    /// assigned by the layer rule (see `Feature.id`).
+    id: String,
+    name: String,
+    path: PathBuf,
+}
+
+/// Group the compile-outputs struct by feature instance id, then by
+/// output name, for storage in the CompilerContext.
+fn compile_outputs_by_id(outputs: &[CompileOutput]) -> HashMap<String, HashMap<String, PathBuf>> {
+    let mut by_id: HashMap<String, HashMap<String, PathBuf>> = HashMap::new();
+    for output in outputs {
+        by_id
+            .entry(output.id.clone())
+            .or_default()
+            .insert(output.name.clone(), output.path.clone());
+    }
+    by_id
 }
 
 #[derive(Debug)]
@@ -298,11 +334,17 @@ impl Compile {
         root: PathBuf,
         plans: HashMap<String, serde_json::Value>,
     ) -> Result<CompilerContext> {
+        let compile_outputs = self
+            .compile_outputs
+            .as_ref()
+            .map(|outputs| compile_outputs_by_id(outputs.as_inner()))
+            .unwrap_or_default();
         CompilerContext::new(
             self.label.clone(),
             self.target_arch,
             root,
             plans,
+            compile_outputs,
             matches!(self.working_format, WorkingFormat::Btrfs),
         )
         .map_err(Error::Compile)
@@ -369,5 +411,58 @@ impl Compile {
                 Ok(WorkingLayer::TempDir(root_tempdir))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use std::collections::HashMap;
+    use std::path::PathBuf;
+
+    use super::CompileOutput;
+    use super::compile_outputs_by_id;
+
+    #[test]
+    fn group_compile_outputs_by_id() {
+        let outputs = [
+            CompileOutput {
+                id: "compile/0".to_string(),
+                name: "resources".to_string(),
+                path: "/out/compile-0-resources".into(),
+            },
+            CompileOutput {
+                id: "compile/0".to_string(),
+                name: "extra".to_string(),
+                path: "/out/compile-0-extra".into(),
+            },
+            // A different feature instance, even of the same type,
+            // gets only its own outputs.
+            CompileOutput {
+                id: "compile/1".to_string(),
+                name: "other".to_string(),
+                path: "/out/compile-1-other".into(),
+            },
+        ];
+
+        assert_eq!(
+            compile_outputs_by_id(&outputs),
+            HashMap::from([
+                (
+                    "compile/0".to_string(),
+                    HashMap::from([
+                        (
+                            "resources".to_string(),
+                            PathBuf::from("/out/compile-0-resources"),
+                        ),
+                        ("extra".to_string(), PathBuf::from("/out/compile-0-extra")),
+                    ]),
+                ),
+                (
+                    "compile/1".to_string(),
+                    HashMap::from([("other".to_string(), PathBuf::from("/out/compile-1-other"),)]),
+                ),
+            ])
+        );
+        assert!(compile_outputs_by_id(&[]).is_empty());
     }
 }

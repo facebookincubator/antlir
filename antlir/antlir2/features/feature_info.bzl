@@ -90,6 +90,19 @@ FeatureAnalysis = provider(
         # hidden internal layer(s) that acts as the parent layer(s) for the final
         # image.
         "build_phase": provider_field(BuildPhase, default = BuildPhase("compile")),
+        # Names of outputs this feature's compiler implementation writes
+        # during the compile action. Only names are declared here: the
+        # layer rule declares one artifact per name, passes a struct
+        # holding them (keyed by the feature instance id and name) to
+        # the compile action only, and binds the artifacts as outputs
+        # of that action. The artifacts never appear in feature data,
+        # so they are not serialized for the depgraph or planners. The
+        # compile binary stores the paths in the CompilerContext, and
+        # each feature receives the outputs it requested through
+        # `CompileFeature.compile_with_outputs`. The layer rule
+        # also surfaces them under
+        # `[debug][<phase>][features][<phase>/<index>]`.
+        "compile_output_names": provider_field(list[str], default = []),
         # Arbitrary feature record type (the antlir2 compiler must be able to
         # deserialize this)
         "data": provider_field(typing.Any),

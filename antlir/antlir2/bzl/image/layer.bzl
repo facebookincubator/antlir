@@ -30,7 +30,7 @@ load("//antlir/bzl:constants.bzl", "REPO_CFG")
 load("//antlir/bzl:internal_external.bzl", "is_facebook")
 load("//antlir/bzl:types.bzl", "types")
 load(":cfg.bzl", "attrs_selected_by_cfg", "cfg_attrs", "layer_cfg")
-load(":depgraph.bzl", "build_depgraph")
+load(":depgraph.bzl", "build_depgraph", "feature_instances")
 load(":mount_types.bzl", "mount_record")  # @unused Used as type
 load(
     ":mounts.bzl",
@@ -53,6 +53,17 @@ def _compile(
     hidden_deps: typing.Any,
     parent_facts_db: Artifact | None = None,
     build_appliance: BuildApplianceInfo | Provider | None = None,
+    # Struct holding the compile outputs requested by this phase's
+    # features (see FeatureAnalysis.compile_output_names): a JSON artifact
+    # listing, per feature instance id, the output names and the
+    # artifacts declared for them in this rule's analysis. Passed to
+    # the compile action only, so the compile binary can store the
+    # paths in the CompilerContext for each feature.
+    compile_outputs: Artifact | None = None,
+    # The artifacts listed in `compile_outputs`. Binding them as outputs
+    # of this action is what makes the compiler implementations' writes
+    # land in buck-out as those artifacts.
+    compile_output_artifacts: list[Artifact] = [],
 ) -> (LayerContents, Artifact):
     """
     Compile features into a new image layer
@@ -128,7 +139,8 @@ def _compile(
             cmd_args(parent_facts_db, format = "--parent-facts-db={}") if parent_facts_db else cmd_args(),
             cmd_args(facts_db_out.as_output(), format = "--facts-db-out={}"),
             cmd_args(build_appliance.dir, format = "--build-appliance={}") if build_appliance else cmd_args(),
-            hidden = hidden_deps,
+            cmd_args(compile_outputs, format = "--compile-outputs={}") if compile_outputs else cmd_args(),
+            hidden = hidden_deps + [artifact.as_output() for artifact in compile_output_artifacts],
         ),
         category = "antlir2",
         env = {
@@ -166,6 +178,57 @@ def _compile(
         )
 
     return contents, facts_db_out
+
+def _compile_outputs(
+    *, ctx: AnalysisContext, identifier: str, phase: BuildPhase, features: list
+) -> (Artifact | None, list[Artifact], dict[str, list[Provider]]):
+    """
+    Build the compile-outputs struct for one phase.
+
+    Features request compile outputs by name (see
+    FeatureAnalysis.compile_output_names). Declare one artifact per
+    requested output, collect them into the struct passed to the compile
+    action only, and surface them as debug subtargets under
+    [debug][<phase>][features]. The struct is written without inputs so
+    its artifact paths are only strings here; the artifacts are bound as
+    outputs of the compile action by _compile.
+
+    Returns (struct artifact, output artifacts, debug subtargets), with
+    no struct artifact when no feature requested an output.
+    """
+    entries = []
+    artifacts = []
+    sub_targets = {}
+    for instance in feature_instances(features, phase):
+        names = instance.feature.analysis.compile_output_names
+        if not names:
+            continue
+        feature_sub_targets = {}
+        for name in names:
+            if name in feature_sub_targets:
+                fail("feature '{}' in phase '{}' requests compile output '{}' more than once".format(instance.id, phase.value, name))
+            artifact = ctx.actions.declare_output(
+                identifier, "compile_outputs/{}/{}/{}".format(phase.value, instance.index, name), has_content_based_path = False
+            )
+            entries.append(
+                struct(
+                    id = instance.id,
+                    name = name,
+                    path = artifact,
+                )
+            )
+            artifacts.append(artifact)
+            feature_sub_targets[name] = [DefaultInfo(artifact)]
+        sub_targets[instance.id] = [DefaultInfo(sub_targets = feature_sub_targets)]
+
+    if not entries:
+        return None, [], {}
+
+    compile_outputs = ctx.actions.write_json(
+        ctx.actions.declare_output(identifier, "compile_outputs.json", has_content_based_path = False),
+        entries,
+    )
+    return compile_outputs, artifacts, sub_targets
 
 def _container_sub_target(
     binary: Dependency | None, layer: LayerContents, mounts: list[mount_record], rootless: bool, binaries_require_repo: bool | None
@@ -473,6 +536,13 @@ def _impl_with_features(features: ProviderCollection, *, ctx: AnalysisContext) -
         phase_sub_targets["depgraph"] = [DefaultInfo(facts_db)]
         phase_sub_targets["topo_features.json"] = [DefaultInfo(topo_features)]
 
+        compile_outputs, compile_output_artifacts, phase_feature_debug_sub_targets = _compile_outputs(
+            ctx = ctx,
+            identifier = identifier,
+            phase = phase,
+            features = features,
+        )
+
         logs["compile"] = ctx.actions.declare_output(identifier, "compile.log", has_content_based_path = False)
         layer, facts_db = _compile(
             ctx = ctx,
@@ -488,6 +558,8 @@ def _impl_with_features(features: ProviderCollection, *, ctx: AnalysisContext) -
             hidden_deps = compile_feature_hidden_deps,
             parent_facts_db = facts_db,
             build_appliance = build_appliance[BuildApplianceInfo],
+            compile_outputs = compile_outputs,
+            compile_output_artifacts = compile_output_artifacts,
         )
         phase_contents.append((phase, layer))
 
@@ -508,13 +580,16 @@ def _impl_with_features(features: ProviderCollection, *, ctx: AnalysisContext) -
         if layer.cad_stack:
             phase_sub_targets["cad_stack"] = [DefaultInfo(layer.cad_stack[0])]
 
+        phase_debug_sub_targets = {
+            "facts": [DefaultInfo(facts_db)],
+            "logs": [DefaultInfo(all_logs, sub_targets = {key: [DefaultInfo(artifact)] for key, artifact in logs.items()})],
+        }
+        if phase_feature_debug_sub_targets:
+            phase_debug_sub_targets["features"] = [DefaultInfo(sub_targets = phase_feature_debug_sub_targets)]
+
         debug_sub_targets[phase.value] = [
             DefaultInfo(
-                sub_targets = phase_sub_targets
-                | {
-                    "facts": [DefaultInfo(facts_db)],
-                    "logs": [DefaultInfo(all_logs, sub_targets = {key: [DefaultInfo(artifact)] for key, artifact in logs.items()})],
-                },
+                sub_targets = phase_sub_targets | phase_debug_sub_targets,
             ),
         ]
 

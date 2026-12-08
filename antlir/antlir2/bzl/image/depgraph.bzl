@@ -22,17 +22,42 @@ load(
     "feature_record",  # @unused Used as type
 )
 
-def analyze_features(
-    *, ctx: AnalysisContext, plugins: dict[str, FeaturePluginInfo | typing.Any], features: list[feature_record | typing.Any], identifier: str, phase: BuildPhase
-) -> list[Artifact]:
-    deduped_features = []
-    analyzed_features = []
+def feature_instances(features: list[feature_record | typing.Any], phase: BuildPhase) -> list[struct]:
+    """
+    Return the deduped features in one phase, each with its instance id.
+
+    The id is the feature's position in the phase's feature list (for
+    example "compile/0"). It is the one identity both the depgraph and the
+    layer rule use for a feature instance, so per-instance data (such
+    as requested compile outputs) can be matched back to the exact
+    feature that declared it, even when several features share a type
+    or only some of them declare outputs.
+    """
+    instances = []
+    seen = []
     for idx, feature in enumerate(features):
         # TODO(T177933397) completely identical features really should be banned
         # from a readability perspective, but for now we'll just dedupe them
         # here, before any analysis actions
-        if feature in deduped_features:
+        if feature in seen:
             continue
+        seen.append(feature)
+        instances.append(
+            struct(
+                feature = feature,
+                id = "{}/{}".format(phase.value, idx),
+                index = idx,
+            )
+        )
+    return instances
+
+def analyze_features(
+    *, ctx: AnalysisContext, plugins: dict[str, FeaturePluginInfo | typing.Any], features: list[feature_record | typing.Any], identifier: str, phase: BuildPhase
+) -> list[Artifact]:
+    analyzed_features = []
+    for instance in feature_instances(features, phase):
+        feature = instance.feature
+        idx = instance.index
 
         # TODO: figure out how to make regrouped features (aka rpm) more general
         # / sane and move this analysis into the feature anon targets instead of
@@ -43,7 +68,7 @@ def analyze_features(
                 "{}[{}].json".format(feature.feature_type, idx),
                 has_content_based_path = False,
             ),
-            as_json_for_depgraph(feature),
+            as_json_for_depgraph(feature, instance.id),
             with_inputs = True,
         )
         out = ctx.actions.declare_output(
@@ -65,7 +90,6 @@ def analyze_features(
             identifier = "{}/{}[{}]".format(phase.value, feature.feature_type, idx),
         )
         analyzed_features.append(out)
-        deduped_features.append(feature)
     return analyzed_features
 
 def build_depgraph(
