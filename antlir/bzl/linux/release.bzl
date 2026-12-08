@@ -3,12 +3,15 @@
 # This source code is licensed under the MIT license found in the
 # LICENSE file in the root directory of this source tree.
 
+load("@prelude//utils:buckconfig.bzl", "read_string")
 load("//antlir/antlir2/bzl:platform.bzl", "default_target_platform_kwargs")
 load("//antlir/antlir2/bzl:selects.bzl", "selects")
 load("//antlir/antlir2/bzl/feature:defs.bzl", "feature")
 load("//antlir/antlir2/os:oses.bzl", "OSES")
 load("//antlir/bzl:internal_external.bzl", "internal_external")
 load("//antlir/bzl:target_helpers.bzl", "normalize_target")
+
+_TARGET_PATH = read_string("build_info", "target_path", "local", root_cell = True, logging = False)
 
 def _release_file_dynamic_impl(
     actions: AnalysisActions,
@@ -127,7 +130,7 @@ def _release_file_impl(ctx: AnalysisContext) -> list[Provider]:
         _release_file_dynamic(
             rev_time = rev_time,
             contents_out = contents_out.as_output(),
-            image_id = native.read_root_config("build_info", "target_path", "local"),
+            image_id = _TARGET_PATH,
             os_name = ctx.attrs.os_name,
             os_id = ctx.attrs.os_id,
             os_version = ctx.attrs.os_version,

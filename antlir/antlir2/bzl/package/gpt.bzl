@@ -3,11 +3,14 @@
 # This source code is licensed under the MIT license found in the
 # LICENSE file in the root directory of this source tree.
 
+load("@prelude//utils:buckconfig.bzl", "read_string")
 load("//antlir/antlir2/bzl:platform.bzl", "rule_with_default_target_platform")
 load("//antlir/antlir2/bzl:selects.bzl", "selects")
 load("//antlir/antlir2/bzl:types.bzl", "LayerInfo")
 load(":disk_image.bzl", "DiskImage")
 load(":dm_verity_info.bzl", "DmVerityInfo")
+
+_PACKAGE_VERSION = read_string("build_info", "package_version", root_cell = True, logging = False)
 
 GptPartitionSource = provider(fields = ["src"])
 
@@ -108,7 +111,7 @@ def _impl(ctx: AnalysisContext) -> list[Provider]:
         fail("invalid block size: {}".format(ctx.attrs.block_size))
 
     # If we're building a fbpkg, put its uuid in the gpt header
-    disk_guid = ctx.attrs.disk_guid or native.read_root_config("build_info", "package_version")
+    disk_guid = ctx.attrs.disk_guid or _PACKAGE_VERSION
 
     spec_json = ctx.actions.declare_output("spec.json", has_content_based_path = False)
     spec = ctx.actions.write_json(
