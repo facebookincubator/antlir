@@ -5,6 +5,7 @@
 
 load("@prelude//:paths.bzl", "paths")
 load("@prelude//dist:dist_info.bzl", "DistInfo")
+load("@prelude//utils:buckconfig.bzl", "read_string")
 load("@prelude//utils:expect.bzl", "expect")
 load("//antlir/antlir2/bzl:binaries_require_repo.bzl", "binaries_require_repo")
 load("//antlir/antlir2/bzl:build_phase.bzl", "BuildPhase")
@@ -32,6 +33,8 @@ load("//antlir/buck2/bzl:ensure_single_output.bzl", "ensure_single_output")
 load("//antlir/bzl:internal_external.bzl", "internal_external")
 load("//antlir/bzl:stat.bzl", "stat")
 load("//antlir/bzl:types.bzl", "types")
+
+_MAC_SIGN_KEY = read_string("builder", "macsignkey", "fbios-debug", root_cell = True, logging = False)
 
 default_permissions = record(
     binary = field(int | None, default = None),
@@ -345,7 +348,7 @@ def _python_outplace_features(
                 ctx.attrs._mac_signer[RunInfo],
                 ensure_single_output(link_tree),
                 signed_link_tree.as_output(),
-                cmd_args(["--sign-key", native.read_root_config("builder", "macsignkey", "fbios-debug")]),
+                cmd_args(["--sign-key", _MAC_SIGN_KEY]),
                 cmd_args(["--disable-library-validation"]),
             ]),
             category = "sign",
