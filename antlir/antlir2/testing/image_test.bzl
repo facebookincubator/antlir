@@ -418,13 +418,14 @@ def image_python_test(
     default_rou: str | None = None,
     systemd: str | None = None,
     target_compatible_with: list[str] | Select | None = None,
-    with_xarexec: bool = True,
+    with_xarexec: bool | Select = True,
     **kwargs,
 ):
-    if is_facebook and with_xarexec:
-        with_xarexec = name + "--with-xarexec"
+    test_layer = layer
+    if is_facebook and with_xarexec != False:
+        xarexec_layer = name + "--with-xarexec"
         image.layer(
-            name = with_xarexec,
+            name = xarexec_layer,
             parent_layer = layer,
             features = [
                 feature.rpms_install(rpms = ["fb-xarexec"]),
@@ -442,15 +443,18 @@ def image_python_test(
             labels = kwargs.get("labels", []),
         )
 
-        # In opt modes, we need to use a parent_layer that has fb-xarexec
-        # installed, otherwise the interpreter shebang will be unavailable to
-        # run any installed XARs
+        # Opt modes need fb-xarexec for XAR-packaged tests.
         test_layer = selects.apply(
-            binaries_require_repo.select_value,
-            lambda binaries_require_repo: (":" + with_xarexec) if not binaries_require_repo else layer,
+            with_xarexec,
+            lambda enabled: (
+                selects.apply(
+                    binaries_require_repo.select_value,
+                    lambda requires_repo: layer if requires_repo else ":" + xarexec_layer,
+                )
+                if enabled
+                else layer
+            ),
         )
-    else:
-        test_layer = layer
 
     _implicit_image_test(
         test_rule = python_unittest,
