@@ -186,14 +186,19 @@ build_appliance(
     visibility = ["PUBLIC"],
 )
 
-# The same packaging tools on ubuntu-noble, for a repo whose packages all come
-# from apt suites
+# fbsource's Noble apt snapshot and build appliance only support amd64.
+_NOBLE_TARGET_COMPATIBILITY = internal_external(
+    fb = ["ovr_config//cpu/constraints:x86_64"],
+    oss = [],
+)
+
 image.layer(
     name = "packager-appliance-ubuntu-noble.layer",
     default_os = "ubuntu-noble",
     features = [
         ":build-appliance-features",
     ],
+    target_compatible_with = _NOBLE_TARGET_COMPATIBILITY,
     visibility = [],
 )
 
@@ -201,12 +206,14 @@ package.unprivileged_dir(
     name = "packager-appliance-ubuntu-noble.dir",
     default_os = "ubuntu-noble",
     layer = ":packager-appliance-ubuntu-noble.layer",
+    target_compatible_with = _NOBLE_TARGET_COMPATIBILITY,
     visibility = [],
 )
 
 build_appliance(
     name = "packager-appliance-ubuntu-noble.impl",
     src = ":packager-appliance-ubuntu-noble.dir",
+    target_compatible_with = _NOBLE_TARGET_COMPATIBILITY,
     visibility = ["PUBLIC"],
 )
 
