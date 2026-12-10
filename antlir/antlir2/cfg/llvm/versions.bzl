@@ -11,11 +11,10 @@ ANTLIR_LLVM_VERSIONS = ["18", "19", "20", "21"]
 DEFAULT_LLVM_VERSION = "20"
 
 # OSes whose repos cannot provide every version in ANTLIR_LLVM_VERSIONS.
-# CentOS 9 Stream no longer ships clang/lld 20, debian-trixie packages
-# llvm 19 only, and ubuntu-noble packages llvm 18 only. Other OSes ship the
-# default set below (llvm 18/19 are only packaged by those OSes, so they
-# are excluded from the default set).
+# The CentOS Stream snapshots no longer include LLVM 20. Debian Trixie and
+# Ubuntu Noble each package just one LLVM major.
 _LLVM_VERSIONS_BY_OS = {
+    "centos10": ["21"],
     "centos9": ["21"],
     "debian-trixie": ["19"],
     "ubuntu-noble": ["18"],
