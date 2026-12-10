@@ -11,6 +11,9 @@
         },
         "homeduser": {
             "uid": 1003
+        },
+        "dynsvc": {
+            "uid": 1004
         }
     },
     "groups": {
@@ -25,6 +28,9 @@
         },
         "homedgroup": {
             "gid": 1003
+        },
+        "dynsvc": {
+            "gid": 1004
         }
     }
 }

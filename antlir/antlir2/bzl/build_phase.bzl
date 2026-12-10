@@ -11,6 +11,11 @@ BuildPhase = enum(
     # be very large (in other words, slow to install) and do not change very
     # often
     "fbpkg",
+    # Users and groups that must exist before the layer's packages are
+    # installed, so that a package scriptlet that creates the same account
+    # (`useradd --system ... || test $? -eq 9`) finds it with its uidmap ids
+    # instead of picking dynamic ones
+    "accounts",
     # The feature installs/removes packages with an OS package manager that allows
     # unpredictable side effects (file creation/deletion, {user,group}
     # creation/deletion, etc)
@@ -53,6 +58,7 @@ BuildPhase = enum(
 # Quick self-test to ensure that order is correct
 if list(BuildPhase.values()) != [
     "fbpkg",
+    "accounts",
     "package_manager",
     "chef_setup",
     "chef_package_manager",
