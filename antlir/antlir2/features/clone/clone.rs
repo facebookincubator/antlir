@@ -8,7 +8,6 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::collections::HashSet;
-use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 use antlir2_compile::CompilerContext;
@@ -32,6 +31,7 @@ use anyhow::Context;
 use serde::Deserialize;
 use serde::Serialize;
 use walkdir::WalkDir;
+use walkdir::os::unix::MetadataExt;
 
 pub type Feature = Clone;
 

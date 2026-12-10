@@ -32,7 +32,7 @@ rust_library(
         "thiserror",
         "tracing",
         "typetag",
-        "walkdir-2",
+        "walkdir",
         ":antlir2_facts_macro",
         "//antlir/antlir2/antlir2_btrfs:antlir2_btrfs",
         "//antlir/antlir2/antlir2_isolate:antlir2_isolate",

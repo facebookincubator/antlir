@@ -15,7 +15,7 @@ rust_binary(
         "serde_with",
         "similar",
         "toml",
-        "walkdir-2",
+        "walkdir",
         "xattr",
         "//antlir/antlir2/antlir2_facts:antlir2_facts",
         "//antlir/antlir2/antlir2_mode:antlir2_mode",

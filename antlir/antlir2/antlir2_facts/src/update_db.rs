@@ -85,8 +85,7 @@ fn populate_files(tx: &mut Transaction, root: &Path) -> anyhow::Result<()> {
             .strip_prefix(root)
             .context("all paths must start with root dir")?;
         let path = Path::new("/").join(relpath);
-        let meta = entry
-            .metadata()
+        let meta = std::fs::symlink_metadata(full_path)
             .with_context(|| format!("while statting {}", full_path.display()))?;
         let common = FileCommon::new_with_metadata(path.clone(), &meta);
         let fact = if entry.file_type().is_dir() {

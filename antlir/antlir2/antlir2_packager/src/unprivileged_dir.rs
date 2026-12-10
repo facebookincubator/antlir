@@ -9,7 +9,6 @@ use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::fs::Permissions;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::MetadataExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::path::PathBuf;
@@ -20,6 +19,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE;
 use serde::Deserialize;
 use walkdir::WalkDir;
+use walkdir::os::unix::MetadataExt;
 
 /// Check if a filename contains characters that Buck2 doesn't allow.
 /// Buck2 disallows forward slash '/' and backslash '\' in filenames.
