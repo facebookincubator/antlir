@@ -132,7 +132,7 @@ def feature_impl(
             # See feature_plugin impl above for more details.
             "-Wl,-rpath=$ORIGIN/lib",
         ],
-        env = {
+        compile_env = {
             "LABEL": normalize_target(":" + name),
         },
         visibility = [":" + name],
