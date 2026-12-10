@@ -235,7 +235,7 @@ _vm_test = rule(
 
 vm_test = rule_with_default_target_platform(_vm_test, local_only_exec = True)
 
-def _get_internal_labels(test_rule, run_as_bundle: bool) -> (list[str], list[str], list[str]):
+def _get_internal_labels(test_rule, run_as_bundle: bool, native_aarch64: bool) -> (list[str], list[str], list[str]):
     """Returns a set of labels (inner_labels, wrapper_labels, ci_labels)
     inner_labels are for the inner test target we wrap with vm
     wrapper_labels are test labels for the vmtest target
@@ -267,7 +267,7 @@ def _get_internal_labels(test_rule, run_as_bundle: bool) -> (list[str], list[str
 
     # don't run dev mode for vmtests
     ci_labels = []
-    # @oss-disable[end= ]: ci_labels += disable_dev_mode(wrapper_labels)
+    # @oss-disable[end= ]: ci_labels += disable_dev_mode(wrapper_labels, native_aarch64 = native_aarch64)
 
     ## "tpx:supports_coverage" label is required to Citadel to discover
     ## test that produce coverage
@@ -283,6 +283,7 @@ def _implicit_vm_test(
     vm_host: str,
     vm_pool: str | None = None,
     run_as_bundle: bool = False,
+    native_aarch64: bool = False,
     timeout_secs: None | int | Select = None,
     first_boot_command: None | str = None,
     expect_failure: bool = False,
@@ -310,6 +311,10 @@ def _implicit_vm_test(
         doing something that changes the state of the VM that cannot or
         should not be undone by the test fixture (ie, rebooting or setting
         a sysctl that cannot be undone for example).
+
+    @native_aarch64
+        Run inherited aarch64 CI lanes on a native worker instead of emulating
+        the guest on x86_64. The x86_64 test lanes are unchanged.
     """
 
     # An explicit prewarm= on the target wins; otherwise fall back to the
@@ -330,7 +335,7 @@ def _implicit_vm_test(
     wrapper_labels.extend(_add_outer_labels)
     inner_labels = []
 
-    # @oss-disable[end= ]: inner, wrapper, ci_labels = _get_internal_labels(test_rule, run_as_bundle)
+    # @oss-disable[end= ]: inner, wrapper, ci_labels = _get_internal_labels(test_rule, run_as_bundle, native_aarch64)
     # @oss-disable[end= ]: wrapper_labels.extend(wrapper)
     # @oss-disable[end= ]: inner_labels.extend(inner)
     labels = []

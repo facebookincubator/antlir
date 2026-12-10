@@ -6,7 +6,7 @@
 load("@fbsource//tools/target_determinator/macros:ci.bzl", "ci")
 load("@fbsource//tools/target_determinator/macros:fbcode_ci_helpers.bzl", "fbcode_ci")
 
-def disable_dev_mode(labels: list[str]) -> list[str]:
+def disable_dev_mode(labels: list[str], *, native_aarch64: bool = False) -> list[str]:
     """In addition to `use_opt_instead_of_dev`, explicitly replace some modes
     because it won't catch default dev modes. This function is in its own file
     to make oss-disable happy.
@@ -18,7 +18,7 @@ def disable_dev_mode(labels: list[str]) -> list[str]:
             # tests isn't to test all build modes. We just need that one mode
             # works and is fast enough for the VM.
             ci.linux(ci.x86_64()): ci.linux(ci.x86_64(ci.opt())),
-            ci.linux(ci.aarch64()): ci.linux(ci.aarch64(ci.opt())),
+            ci.linux(ci.aarch64()): ci.linux(ci.migration_only_linux_aarch64_host(ci.opt())) if native_aarch64 else ci.linux(ci.aarch64(ci.opt())),
             # ci.mode() seems to be rather diverse. Try covering everything
             # starting with dev. If there is a matching opt mode, use that. Or
             # we use the vanilla opt.
