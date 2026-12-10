@@ -17,7 +17,7 @@ feature_impl(
         "hex",
         "serde_json",
         "serde_with",
-        "walkdir",
+        "walkdir-2",
         "xattr",
         "//antlir/antlir2/antlir2_users:antlir2_users",
     ] + select({

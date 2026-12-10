@@ -9,7 +9,7 @@ feature_impl(
     ],
     deps = [
         "anyhow",
-        "walkdir",
+        "walkdir-2",
         "//antlir/antlir2/antlir2_facts:antlir2_facts",
         "//antlir/antlir2/antlir2_path:antlir2_path",
     ],

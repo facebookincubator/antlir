@@ -13,7 +13,7 @@ deps = [
     "serde",
     "thiserror",
     "tracing",
-    "walkdir",
+    "walkdir-2",
     "xattr",
     "//antlir/antlir2/antlir2_btrfs:antlir2_btrfs",
 ]
