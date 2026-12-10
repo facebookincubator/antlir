@@ -176,7 +176,7 @@ rust_unittest(
     name = "test-shape-rs",
     srcs = ["test_shape.rs"],
     crate_root = "test_shape.rs",
-    env = {
+    run_env = {
         "characters": shape.json_string(
             character_collection_t(
                 characters = characters,

@@ -86,10 +86,10 @@ image.layer(
             srcs = ["test.rs"],
             crate = "test_leaf_" + os,
             crate_root = "test.rs",
-            env = {
+            layer = ":leaf." + os,
+            run_env = {
                 "OS": os,
             },
-            layer = ":leaf." + os,
         ),
         image_rust_test(
             name = "test-leaf.generic." + os,
@@ -97,10 +97,10 @@ image.layer(
             crate = "test_leaf_generic_" + os,
             crate_root = "test.rs",
             default_os = os,
-            env = {
+            layer = ":leaf.generic",
+            run_env = {
                 "OS": os,
             },
-            layer = ":leaf.generic",
         ),
     ]
     for os in OSES

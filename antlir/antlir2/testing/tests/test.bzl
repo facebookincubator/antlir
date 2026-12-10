@@ -38,21 +38,22 @@ def test_variants(*, test_rule, lang: str, layer: str = ":base", **kwargs):
             os,
         )
         name = "-".join([n for n in name_parts if n])
+        env = {
+            "ANTLIR2_TEST": "1",
+            "BOOT": str(boot),
+            "FILE_FOR_ENV_LOCATION": "$(location :file-for-env-location)",
+            "JSON_ENV": '{"foo": "bar"}',
+            "TEST_USER": user,
+        }
         test_rule(
             name = name,
             boot = bool(boot),
             boot_requires_units = ["default.target"] if boot == "wait-default" else None,
             run_as_user = user,
             layer = layer,
-            env = {
-                "ANTLIR2_TEST": "1",
-                "BOOT": str(boot),
-                "FILE_FOR_ENV_LOCATION": "$(location :file-for-env-location)",
-                "JSON_ENV": '{"foo": "bar"}',
-                "TEST_USER": user,
-            },
             rootless = rootless,
             default_os = os,
             visibility = ["PUBLIC"],
-            **kwargs,
+            # The Rust test reads these when it runs; its `env` would also reach rustc.
+            **(kwargs | {"run_env" if lang == "rust" else "env": env}),
         )
