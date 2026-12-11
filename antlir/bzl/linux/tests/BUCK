@@ -107,6 +107,9 @@ image.layer(
                 "BAR": 22,
                 "FOO_QUX": 7,
             },
+            extra_fields = {
+                "VENDOR_FIELD": "1.2.3",
+            },
             layer = ":test-layer-os-release",
             path = "/usr/lib/os-release",
             variant = "Test",

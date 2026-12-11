@@ -25,6 +25,7 @@ def _release_file_dynamic_impl(
     ansi_color: str,
     image_id: str,
     api_versions: dict,
+    extra_fields: dict,
     layer_raw_target: str,
     vcs_rev: str | None,
     package_name: str,
@@ -38,6 +39,7 @@ def _release_file_dynamic_impl(
     rev_time_formatted = "{}T{}".format(date, time)
 
     api_vers = ['API_VER_{key}="{val}"'.format(key = key, val = val) for key, val in api_versions.items()]
+    extras = ['{key}="{val}"'.format(key = key, val = extra_fields[key]) for key in sorted(extra_fields)]
 
     contents = (
         """
@@ -55,6 +57,7 @@ VARIANT="{variant}"
 VARIANT_ID="{lower_variant}"
 ANSI_COLOR="{ansi_color}"
 {api_vers}
+{extras}
         """.format(
             os_name = os_name,
             os_id = os_id,
@@ -68,6 +71,7 @@ ANSI_COLOR="{ansi_color}"
             rev = vcs_rev or "local",
             rev_time = rev_time_formatted,
             api_vers = "\n".join(api_vers),
+            extras = "\n".join(extras),
             IMAGE_PACKAGE_KEY = internal_external(fb = "IMAGE_FBPKG", oss = "IMAGE_PACKAGE"),
             image_package = package_name + ":" + package_version,
         ).strip()
@@ -83,6 +87,7 @@ _release_file_dynamic = dynamic_actions(
         "ansi_color": dynattrs.value(str),
         "api_versions": dynattrs.value(dict),
         "contents_out": dynattrs.output(),
+        "extra_fields": dynattrs.value(dict),
         "image_id": dynattrs.value(str),
         "layer_raw_target": dynattrs.value(str),
         "os_id": dynattrs.value(str),
@@ -97,10 +102,41 @@ _release_file_dynamic = dynamic_actions(
     },
 )
 
+# Keys the os-release file always sets, which `extra_fields` cannot override.
+_RESERVED_KEYS = [
+    "NAME",
+    "ID",
+    "VERSION",
+    "VERSION_ID",
+    "PRETTY_NAME",
+    "IMAGE_ID",
+    "IMAGE_LAYER",
+    "IMAGE_VCS_REV",
+    "IMAGE_VCS_REV_TIME",
+    "IMAGE_FBPKG",
+    "IMAGE_PACKAGE",
+    "VARIANT",
+    "VARIANT_ID",
+    "ANSI_COLOR",
+]
+
+_UPPER = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+_KEY_CHARS = _UPPER + "0123456789_"
+
+# Values are written double-quoted, so they must not need shell escaping.
+_UNQUOTABLE_VALUE_CHARS = ['"', "\\", "$", "`", "\n"]
+
 def _release_file_impl(ctx: AnalysisContext) -> list[Provider]:
     for key in ctx.attrs.api_versions.keys():
         if not key.isupper():
             fail("api_versions keys must be UPPER ({})".format(key))
+    for key, val in ctx.attrs.extra_fields.items():
+        if not key or key[0] not in _UPPER or [c for c in key.elems() if c not in _KEY_CHARS]:
+            fail("extra_fields keys must be UPPER_SNAKE_CASE ({})".format(key))
+        if key.startswith("API_VER_") or key in _RESERVED_KEYS:
+            fail("extra_fields cannot set {}, use api_versions or the dedicated attribute".format(key))
+        if [c for c in _UNQUOTABLE_VALUE_CHARS if c in val]:
+            fail("extra_fields value of {} must not contain quotes, backslashes, $, ` or newlines".format(key))
 
     rev_time = ctx.actions.declare_output("rev_time.txt", has_content_based_path = False)
     if ctx.attrs.vcs_rev_time:
@@ -138,6 +174,7 @@ def _release_file_impl(ctx: AnalysisContext) -> list[Provider]:
             variant = ctx.attrs.variant,
             ansi_color = ctx.attrs.ansi_color,
             api_versions = ctx.attrs.api_versions,
+            extra_fields = ctx.attrs.extra_fields,
             layer_raw_target = str(ctx.attrs.layer.raw_target()),
             vcs_rev = ctx.attrs.vcs_rev,
             package_name = ctx.attrs.package_name,
@@ -166,6 +203,16 @@ _release_file = rule(
                 Absolute values are intended to be meaningless, but they are
                 integers for easy comparison so we can express things like "only
                 if FOO_API is greater than 11"
+            """,
+        ),
+        "extra_fields": attrs.dict(
+            attrs.string(),
+            attrs.string(),
+            default = {},
+            doc = """
+                Vendor fields to add as {KEY}="{val}", sorted by key. Keys must
+                be UPPER_SNAKE_CASE and must not be API_VER_* or a field this
+                rule sets itself; values must not need shell escaping.
             """,
         ),
         "layer": attrs.label(
@@ -293,6 +340,9 @@ def _install(*, layer, variant, path: str = "/etc/os-release", **kwargs):
                     are intended to be meaningless, but they are integers for
                     easy comparison so we can express things like "only if
                     FOO_API is greater than 11"
+    `extra_fields`: Vendor fields to add as {KEY}="{val}". Keys must be
+                    UPPER_SNAKE_CASE and must not be API_VER_* or a field set
+                    here; values must not need shell escaping.
 
     The current VCS rev, as a SHA-1 hash, is captured and the entire IMAGE_VCS_REV key
     and a few others, as describe below.

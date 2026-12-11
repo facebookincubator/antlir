@@ -52,6 +52,8 @@ class OsReleaseTest(unittest.TestCase):
         self.assertEqual(os_release["API_VER_BAR"], "22")
         self.assertEqual(os_release["API_VER_FOO_QUX"], "7")
 
+        self.assertEqual(os_release["VENDOR_FIELD"], "1.2.3")
+
     def test_vcs(self) -> None:
         """Verify that VCS info is correctly included"""
 
