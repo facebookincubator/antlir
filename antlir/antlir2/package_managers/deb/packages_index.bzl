@@ -6,13 +6,7 @@
 load("//antlir/antlir2/package_managers/snapshot:download.bzl", "download")
 
 def _download_indexes_impl(
-    actions: AnalysisActions,
-    arch: str,
-    release_json: ArtifactValue,
-    indexes: dict[str, typing.Any],
-    suite_baseurl: str,
-    metadata_run_info: RunInfo,
-    download_run_info: RunInfo,
+    actions: AnalysisActions, arch: str, release_json: ArtifactValue, indexes: dict[str, typing.Any], suite_baseurl: str, metadata_run_info: RunInfo
 ):
     release = release_json.read_json()
 
@@ -31,7 +25,6 @@ def _download_indexes_impl(
             url = suite_baseurl + pkg_info.href,
             checksums = pkg_info.checksums,
             metadata_run_info = metadata_run_info,
-            download_run_info = download_run_info,
         )
 
         actions.run(
@@ -67,7 +60,6 @@ def _download_indexes_impl(
             checksums = contents_info.checksums,
             decompress = False,
             metadata_run_info = metadata_run_info,
-            download_run_info = download_run_info,
         )
 
         # The soname -> packages map the apt resolver looks sonames up in:
@@ -85,7 +77,6 @@ _download_indexes = dynamic_actions(
     impl = _download_indexes_impl,
     attrs = {
         "arch": dynattrs.value(str),
-        "download_run_info": dynattrs.value(RunInfo),
         "indexes": dynattrs.dict(
             str,
             dynattrs.tuple(
@@ -109,14 +100,7 @@ ComponentPackages = record(
 )
 
 def download_component_package_indexes(
-    *,
-    actions: AnalysisActions,
-    components: list[str],
-    arch: str,
-    suite_baseurl: str,
-    release_json: Artifact,
-    metadata_run_info: RunInfo,
-    download_run_info: RunInfo,
+    *, actions: AnalysisActions, components: list[str], arch: str, suite_baseurl: str, release_json: Artifact, metadata_run_info: RunInfo
 ) -> dict[str, ComponentPackages]:
     components = {
         component: ComponentPackages(
@@ -131,7 +115,6 @@ def download_component_package_indexes(
     actions.dynamic_output_new(
         _download_indexes(
             arch = arch,
-            download_run_info = download_run_info,
             metadata_run_info = metadata_run_info,
             suite_baseurl = suite_baseurl,
             release_json = release_json,

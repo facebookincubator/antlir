@@ -12,7 +12,6 @@ def download(
     actions: AnalysisActions,
     url: str,
     metadata_run_info: RunInfo | None = None,
-    download_run_info: RunInfo | None = None,
     out_name: str | None = None,
     out: OutputArtifact | None = None,
     checksums: dict[str, str] = {},
@@ -57,43 +56,53 @@ def download(
                 size_bytes = size_bytes,
             )
         elif "sha512" in checksums:
-            # TEMPORARY: Buck2's download_file only supports sha1/sha256,
-            # but some repositories (e.g. Ubuntu 26.10+) publish only
-            # SHA512 checksums. Download and verify with the standalone
-            # `download` binary instead; it fails the action on mismatch,
-            # so the declared output is already the verified bytes.
-            # Remove this branch when D136802098 lands and call
-            # `actions.download_file(..., sha512 = ...)` here instead.
-            # Files with a sha1 or sha256 above keep using download_file.
-            if not download_run_info:
-                fail("download_run_info is required to download files with only sha512 checksums")
+            # Buck2's download_file only supports sha1/sha256, but some
+            # repositories (e.g. Ubuntu 26.10+) publish only SHA512 checksums.
+            # Download with curl and pin the bytes with the metadata binary
+            # instead; the verify action fails the build on mismatch and
+            # materializes the verified copy as its output.
+            if not metadata_run_info:
+                fail("metadata_run_info is required to download files with only sha512 checksums")
+            raw_target = actions.declare_output(
+                out.short_path + ".unverified",
+                has_content_based_path = False,
+            )
             actions.run(
                 cmd_args(
-                    download_run_info,
+                    "curl",
+                    "--fail-with-body",
+                    "-L",
                     url,
-                    cmd_args(dl_output, format = "--out={}"),
-                    cmd_args(checksums["sha512"], format = "--sha512={}"),
-                    cmd_args(size_bytes, format = "--size={}") if size_bytes != None else cmd_args(),
+                    "-o",
+                    raw_target.as_output(),
                 ),
                 env = internal_external(
                     fb = {
-                        "HTTPS_PROXY": "fwdproxy:8080",
-                        # Both spellings: curl reads the lowercase ones,
-                        # reqwest prefers the uppercase ones, and an
-                        # inherited NO_PROXY must not shadow the bypass
-                        # list for internal mirrors.
-                        "HTTP_PROXY": "fwdproxy:8080",
-                        "NO_PROXY": ".fbcdn.net,.facebook.com,.thefacebook.com,.tfbnw.net,.fb.com,.fburl.com,.facebook.net,.sb.fbsbx.com,.fbinfra.net,localhost,yum",
                         "http_proxy": "fwdproxy:8080",
                         "https_proxy": "fwdproxy:8080",
                         "no_proxy": ".fbcdn.net,.facebook.com,.thefacebook.com,.tfbnw.net,.fb.com,.fburl.com,.facebook.net,.sb.fbsbx.com,.fbinfra.net,localhost,yum",
                     },
                     oss = {},
                 ),
-                category = "download_sha512",
+                category = "curl_sha512",
                 identifier = out.short_path,
                 # Must be able to hit network
                 local_only = True,
+                # The verify step below pins the bytes, but this raw download
+                # itself is not content-verified, so don't cache it
+                allow_cache_upload = False,
+            )
+            actions.run(
+                cmd_args(
+                    metadata_run_info,
+                    "verify",
+                    cmd_args(checksums["sha512"], format = "--sha512={}"),
+                    cmd_args(size_bytes, format = "--size={}") if size_bytes != None else cmd_args(),
+                    raw_target,
+                    cmd_args(dl_output, format = "--out={}"),
+                ),
+                category = "verify_sha512",
+                identifier = out.short_path,
             )
         else:
             fail("unsupported checksums (need sha1, sha256 or sha512): {}".format(sorted(checksums.keys())))
@@ -110,35 +119,26 @@ def download(
         # really re-downloads, instead of reusing the first cached
         # copy forever. Checksum-pinned downloads don't need it: their
         # bytes are controlled by the checksum in the action key.
-        # TEMPORARY: the standalone `download` binary fetches these too,
-        # via `--nondeterministic`; the buster is folded into both the
-        # flag value (hence the action key) and the identifier below so
-        # each snapshot run really re-downloads. Remove with the rest of
-        # the temporary binary when D136802098 lands.
-        if not download_run_info:
-            fail("download_run_info is required for nondeterministic downloads")
         buster = cache_buster.replace(":", "-").replace("+", "-")
         identifier = out.short_path if not buster else "{}/{}".format(out.short_path, buster)
         actions.run(
             cmd_args(
-                download_run_info,
+                "curl",
+                "--fail-with-body",
+                "-L",
                 url,
-                cmd_args(dl_output, format = "--out={}"),
-                cmd_args(cache_buster, format = "--nondeterministic={}"),
+                "-o",
+                dl_output,
             ),
             env = internal_external(
                 fb = {
-                    "HTTPS_PROXY": "fwdproxy:8080",
-                    # Both spellings, as in the sha512 branch above.
-                    "HTTP_PROXY": "fwdproxy:8080",
-                    "NO_PROXY": ".fbcdn.net,.facebook.com,.thefacebook.com,.tfbnw.net,.fb.com,.fburl.com,.facebook.net,.sb.fbsbx.com,.fbinfra.net,localhost,yum",
                     "http_proxy": "fwdproxy:8080",
                     "https_proxy": "fwdproxy:8080",
                     "no_proxy": ".fbcdn.net,.facebook.com,.thefacebook.com,.tfbnw.net,.fb.com,.fburl.com,.facebook.net,.sb.fbsbx.com,.fbinfra.net,localhost,yum",
                 },
                 oss = {},
             ),
-            category = "download_nondeterministic",
+            category = "curl_nondeterministic",
             identifier = identifier,
             # Must be able to hit network
             local_only = True,

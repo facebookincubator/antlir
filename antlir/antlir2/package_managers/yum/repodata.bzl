@@ -7,15 +7,7 @@ load("//antlir/antlir2/package_managers/snapshot:content_based_path.bzl", "shoul
 load("//antlir/antlir2/package_managers/snapshot:download.bzl", "download")
 
 def _download_repodata_impl(
-    actions: AnalysisActions,
-    repomd_json: ArtifactValue,
-    primary_xml,
-    filelists_xml,
-    other_xml,
-    packages_json,
-    baseurl: str,
-    metadata_run_info: RunInfo,
-    download_run_info: RunInfo,
+    actions: AnalysisActions, repomd_json: ArtifactValue, primary_xml, filelists_xml, other_xml, packages_json, baseurl: str, metadata_run_info: RunInfo
 ):
     repomd = repomd_json.read_json()
 
@@ -27,7 +19,6 @@ def _download_repodata_impl(
             url = baseurl + blob["href"],
             checksums = blob["checksums"],
             metadata_run_info = metadata_run_info,
-            download_run_info = download_run_info,
         )
 
     actions.run(
@@ -51,7 +42,6 @@ _download_repodata = dynamic_actions(
     impl = _download_repodata_impl,
     attrs = {
         "baseurl": dynattrs.value(str),
-        "download_run_info": dynattrs.value(RunInfo),
         "filelists_xml": dynattrs.output(),
         "metadata_run_info": dynattrs.value(RunInfo),
         "other_xml": dynattrs.output(),
@@ -61,7 +51,7 @@ _download_repodata = dynamic_actions(
     },
 )
 
-def download_repodata(*, actions: AnalysisActions, repomd_json: Artifact, baseurl: str, metadata_run_info: RunInfo, download_run_info: RunInfo) -> struct:
+def download_repodata(*, actions: AnalysisActions, repomd_json: Artifact, baseurl: str, metadata_run_info: RunInfo) -> struct:
     primary_xml = actions.declare_output(
         "primary.xml",
         has_content_based_path = should_use_content_based_path_with_sha256(actions),
@@ -86,7 +76,6 @@ def download_repodata(*, actions: AnalysisActions, repomd_json: Artifact, baseur
     actions.dynamic_output_new(
         _download_repodata(
             baseurl = baseurl,
-            download_run_info = download_run_info,
             metadata_run_info = metadata_run_info,
             repomd_json = repomd_json,
             primary_xml = primary_xml.as_output(),

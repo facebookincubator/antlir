@@ -54,7 +54,6 @@ def _repo_impl(ctx: AnalysisContext) -> list[Provider]:
             url = baseurl + "index.json",
             checksums = ctx.attrs.index_checksums,
             allow_nondeterministic_downloads = False,
-            download_run_info = ctx.attrs._download_bin[RunInfo],
         )
 
         # Download all metadata files we need for building the snapshot tree
@@ -70,8 +69,6 @@ def _repo_impl(ctx: AnalysisContext) -> list[Provider]:
             index_json = index_json,
             baseurl = baseurl,
             relpaths = needed,
-            metadata_run_info = ctx.attrs._metadata_bin[RunInfo],
-            download_run_info = ctx.attrs._download_bin[RunInfo],
         )
 
         # For compatibility with existing generate logic, map to same struct shape
@@ -90,7 +87,6 @@ def _repo_impl(ctx: AnalysisContext) -> list[Provider]:
             out_name = "repomd.xml",
             url = baseurl + "repodata/repomd.xml",
             metadata_run_info = ctx.attrs._metadata_bin[RunInfo],
-            download_run_info = ctx.attrs._download_bin[RunInfo],
             checksums = {},
             allow_nondeterministic_downloads = True,
             cache_buster = ctx.attrs._cache_buster,
@@ -115,7 +111,6 @@ def _repo_impl(ctx: AnalysisContext) -> list[Provider]:
             repomd_json = repomd_json,
             baseurl = baseurl,
             metadata_run_info = ctx.attrs._metadata_bin[RunInfo],
-            download_run_info = ctx.attrs._download_bin[RunInfo],
         )
 
     # Generate a canonical `repomd.xml` that references the decompressed
@@ -163,7 +158,6 @@ def _repo_impl(ctx: AnalysisContext) -> list[Provider]:
         names = aliases,
         extension = ".rpm",
         metadata_run_info = ctx.attrs._metadata_bin[RunInfo],
-        download_run_info = ctx.attrs._download_bin[RunInfo],
     )
     alias_subtargets = {name + ".rpm": [DefaultInfo(out)] for name, out in alias_outputs.items()}
 
@@ -183,8 +177,6 @@ def _repo_impl(ctx: AnalysisContext) -> list[Provider]:
         index_json = index_json,
         baseurl = baseurl,
         nevras = member_nevras,
-        metadata_run_info = ctx.attrs._metadata_bin[RunInfo],
-        download_run_info = ctx.attrs._download_bin[RunInfo],
     )
     member_subtargets = {nevra: [DefaultInfo(out)] for nevra, out in member_outputs.items()}
 
@@ -285,12 +277,6 @@ _repo = rule(
         ),
         "_cache_buster": attrs.default_only(
             attrs.string(default = _SNAPSHOT_CACHE_BUSTER),
-        ),
-        "_download_bin": attrs.default_only(
-            attrs.exec_dep(
-                providers = [RunInfo],
-                default = "//antlir/antlir2/package_managers/snapshot:download",
-            ),
         ),
         "_metadata_bin": attrs.default_only(
             attrs.exec_dep(

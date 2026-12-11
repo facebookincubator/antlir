@@ -55,7 +55,6 @@ def _suite_get_deb(
     members: dict[str, Artifact],
     pkg: dict[str, typing.Any],
     metadata_run_info: RunInfo,
-    download_run_info: RunInfo,
 ) -> Artifact:
     """Backing implementation for the `get_deb` provider field: resolve a
     single .deb for a resolved apt transaction package.
@@ -90,7 +89,6 @@ def _suite_get_deb(
         checksums = checksums,
         allow_nondeterministic_downloads = not checksums,
         metadata_run_info = metadata_run_info,
-        download_run_info = download_run_info,
     )
 
 def _contents_relpath(distribution: str, component: str, arch: str) -> str:
@@ -114,7 +112,6 @@ def _suite_impl(ctx: AnalysisContext) -> list[Provider]:
             url = archive_url + "index.json",
             checksums = ctx.attrs.index_checksums,
             allow_nondeterministic_downloads = False,
-            download_run_info = ctx.attrs._download_bin[RunInfo],
         )
 
         # Intentionally skip verifying the inrelease_checksums attr because we
@@ -125,8 +122,6 @@ def _suite_impl(ctx: AnalysisContext) -> list[Provider]:
             index_json = index_json,
             baseurl = archive_url,
             relpaths = [release_relpath],
-            metadata_run_info = ctx.attrs._metadata_bin[RunInfo],
-            download_run_info = ctx.attrs._download_bin[RunInfo],
         )
         release_file = from_index[release_relpath]
 
@@ -149,8 +144,6 @@ def _suite_impl(ctx: AnalysisContext) -> list[Provider]:
             baseurl = archive_url,
             relpaths = needed_relpaths,
             optional_relpaths = contents_relpaths,
-            metadata_run_info = ctx.attrs._metadata_bin[RunInfo],
-            download_run_info = ctx.attrs._download_bin[RunInfo],
         )
     else:
         release_file = download(
@@ -158,7 +151,6 @@ def _suite_impl(ctx: AnalysisContext) -> list[Provider]:
             out_name = "InRelease",
             url = suite_baseurl + "InRelease",
             metadata_run_info = ctx.attrs._metadata_bin[RunInfo],
-            download_run_info = ctx.attrs._download_bin[RunInfo],
             checksums = ctx.attrs.inrelease_checksums,
             allow_nondeterministic_downloads = True,
             cache_buster = ctx.attrs._cache_buster,
@@ -232,7 +224,6 @@ def _suite_impl(ctx: AnalysisContext) -> list[Provider]:
                 arch = arch,
                 suite_baseurl = suite_baseurl,
                 metadata_run_info = ctx.attrs._metadata_bin[RunInfo],
-                download_run_info = ctx.attrs._download_bin[RunInfo],
             )
 
     components = [
@@ -318,7 +309,6 @@ def _suite_impl(ctx: AnalysisContext) -> list[Provider]:
         names = aliases,
         extension = ".deb",
         metadata_run_info = ctx.attrs._metadata_bin[RunInfo],
-        download_run_info = ctx.attrs._download_bin[RunInfo],
     )
     alias_subtargets = {name + ".deb": [DefaultInfo(out)] for name, out in alias_outputs.items()}
 
@@ -339,8 +329,6 @@ def _suite_impl(ctx: AnalysisContext) -> list[Provider]:
         index_json = index_json if ctx.attrs.index_checksums else None,
         baseurl = archive_url,
         nevras = member_nevras,
-        metadata_run_info = ctx.attrs._metadata_bin[RunInfo],
-        download_run_info = ctx.attrs._download_bin[RunInfo],
     )
     member_subtargets = {nevra: [DefaultInfo(out)] for nevra, out in member_outputs.items()}
 
@@ -369,9 +357,7 @@ def _suite_impl(ctx: AnalysisContext) -> list[Provider]:
             base_variant = ctx.attrs.base_variant,
             distribution = distribution,
             components = components,
-            get_deb = lambda actions, pkg, _md = ctx.attrs._metadata_bin[RunInfo], _dl = ctx.attrs._download_bin[RunInfo]: _suite_get_deb(
-                actions, archive_url, member_outputs, pkg, _md, _dl
-            ),
+            get_deb = lambda actions, pkg, _md = ctx.attrs._metadata_bin[RunInfo]: _suite_get_deb(actions, archive_url, member_outputs, pkg, _md),
             members = member_outputs,
             suite_baseurl = suite_baseurl,
         ),
@@ -461,12 +447,6 @@ _suite = rule(
         ),
         "_cache_buster": attrs.default_only(
             attrs.string(default = _SNAPSHOT_CACHE_BUSTER),
-        ),
-        "_download_bin": attrs.default_only(
-            attrs.exec_dep(
-                providers = [RunInfo],
-                default = "//antlir/antlir2/package_managers/snapshot:download",
-            ),
         ),
         "_metadata_bin": attrs.default_only(
             attrs.exec_dep(
