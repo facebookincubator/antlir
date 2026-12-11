@@ -48,6 +48,8 @@ enum RpmTest {
     Capabilities,
     /// file is entirely missing
     Missing,
+    /// rpm could not perform a check
+    Unverified,
     /// rpm --verify test passed
     Pass,
 }
@@ -65,6 +67,7 @@ impl TryFrom<char> for RpmTest {
             'G' => Ok(Self::Group),
             'T' => Ok(Self::Time),
             'P' => Ok(Self::Capabilities),
+            '?' => Ok(Self::Unverified),
             '.' => Ok(Self::Pass),
             _ => Err(anyhow!("unrecognized test character: {}", c)),
         }
@@ -137,7 +140,9 @@ impl Integrity {
             .context("output not utf8")?
             .lines()
         {
-            let item: FileIntegrity = line.parse().context("while parsing rpm line")?;
+            let item: FileIntegrity = line
+                .parse()
+                .with_context(|| format!("while parsing rpm line {line:?}"))?;
             if !item.failed_tests.is_empty() {
                 failed_files.insert(item);
             }
@@ -208,5 +213,32 @@ impl Integrity {
         );
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_unverified_check_as_failure() {
+        let integrity: FileIntegrity = "S.?......  d /usr/share/doc/example README"
+            .parse()
+            .expect("rpm may mark a check as unverified");
+
+        assert_eq!(integrity.path, "/usr/share/doc/example README");
+        assert_eq!(
+            integrity.failed_tests,
+            BTreeSet::from([RpmTest::Size, RpmTest::Unverified]),
+        );
+    }
+
+    #[test]
+    fn rejects_unknown_check_marker() {
+        assert!(
+            "..X......    /usr/bin/example"
+                .parse::<FileIntegrity>()
+                .is_err()
+        );
     }
 }
