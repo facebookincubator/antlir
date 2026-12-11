@@ -70,6 +70,42 @@ rust_binary(
     ],
 )
 
+# TEMPORARY: standalone downloader for sha512-only and nondeterministic
+# snapshot downloads. Buck2's `download_file` cannot verify sha512 yet;
+# D136802098 adds that support. When it lands, delete this binary and its
+# `download/src/` sources, and switch the sha512-only/nondeterministic
+# branches in `download.bzl`, `download_from_index.bzl` and
+# `download_packages_subtargets.bzl` back to `actions.download_file`.
+# Published to the snapshot MSDK package via the builder in
+# `facebook/BUCK`; once the bumped package includes the `download`
+# component, rename this to `download.real` and switch `:download` to an
+# msdk/from-source alias like `:metadata` and `:snapshot` above/below.
+rust_binary(
+    name = "download",
+    srcs = glob(["download/src/**/*.rs"]),
+    crate = "download",
+    crate_root = "download/src/main.rs",
+    fb_deps = [
+        "//manifold/clients/rust:manifold_client",
+    ],
+    link_style = select({
+        "DEFAULT": "static",
+        # @oss-disable[end= ]: "ovr_config//build_mode/constraints:dev": "shared",
+    }),
+    visibility = ["PUBLIC"],
+    deps = [
+        "anyhow",
+        "clap",
+        "fbinit",
+        "fbinit-tokio",
+        "reqwest",
+        "tokio",
+        "tracing",
+        "tracing-subscriber",
+        ":snapshot_common",
+    ],
+)
+
 alias(
     name = "metadata",
     actual = select({
