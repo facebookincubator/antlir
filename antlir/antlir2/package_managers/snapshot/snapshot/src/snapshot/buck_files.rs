@@ -21,13 +21,16 @@ use buck_targets::ToStarlark as _;
 use super::buck_target::DescribedTarget;
 
 /// Group described targets by their `package_path` and render each group as a
-/// BUCK file using `buck_targets::BuckFile`, which handles `# @generated`
+/// BUCK file using `buck_targets::BuckFile`, which handles the generated-file
 /// header, `load()` deduplication, `oncall()`, sorting by name and
 /// SignedSource signing.
 pub fn render_all(targets: Vec<DescribedTarget>) -> Result<BTreeMap<PathBuf, String>> {
     let mut by_package: BTreeMap<PathBuf, Vec<Box<dyn BuckTarget>>> = BTreeMap::new();
     for dt in targets {
-        by_package.entry(dt.package_path).or_default().push(dt.target);
+        by_package
+            .entry(dt.package_path)
+            .or_default()
+            .push(dt.target);
     }
 
     by_package
@@ -93,12 +96,13 @@ fn render_buck_file(package: &Package, targets: Vec<Box<dyn BuckTarget>>) -> Res
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use buck_label::Label;
     use buck_targets::BuckTarget;
     use buck_targets::Load;
     use serde::Deserialize;
     use serde::Serialize;
+
+    use super::*;
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
     #[serde(rename = "test_rule")]
@@ -118,10 +122,7 @@ mod tests {
         fn loads(&self) -> Vec<Load> {
             vec![
                 Load::builder()
-                    .bzl(
-                        Label::new("antlir//antlir/bzl:build_defs.bzl")
-                            .expect("valid label"),
-                    )
+                    .bzl(Label::new("antlir//antlir/bzl:build_defs.bzl").expect("valid label"))
                     .symbol("test_rule")
                     .build(),
             ]
