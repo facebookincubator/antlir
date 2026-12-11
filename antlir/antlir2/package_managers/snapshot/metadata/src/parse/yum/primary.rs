@@ -47,7 +47,18 @@ struct XmlPackage {
     #[serde_as(as = "PkgidChecksums")]
     #[serde(rename = "checksum")]
     pkgid: Checksums,
+    #[serde(default)]
+    size: Option<Size>,
     location: Location,
+}
+
+/// `<size package="..." installed="..." archive="..."/>` — only the
+/// `package` attribute (the `.rpm` blob size in bytes) is recorded; the
+/// installed/archive sizes describe the unpacked payload, not the blob.
+#[derive(Debug, PartialEq, Deserialize)]
+struct Size {
+    #[serde(alias = "@package")]
+    package: u64,
 }
 
 #[derive(Debug, PartialEq, Deserialize)]
@@ -73,6 +84,7 @@ impl From<XmlPackage> for Package {
             version: p.version.to_string(),
             architecture: p.arch,
             filename: p.location.href,
+            size: p.size.map(|s| s.package),
             checksums: p.pkgid,
         }
     }
@@ -151,6 +163,7 @@ mod tests {
                     pkgid: Checksums::new_sha256(hex!(
                         "fdf8a5b8c7b0d6d52674489ce20991d963986efd404965b11a7213313b0cb4f8"
                     )),
+                    size: Some(Size { package: 1193301 }),
                     location: Location {
                         href: "Packages/ModemManager-1.18.0-1.el9.x86_64.rpm".into(),
                     },
@@ -166,6 +179,7 @@ mod tests {
                     pkgid: Checksums::new_sha256(hex!(
                         "4f376dbc093b4b34512a11457428e039b08d5c6cebc8bfc006a58fbbe30acfc4"
                     )),
+                    size: Some(Size { package: 1193399 }),
                     location: Location {
                         href: "Packages/ModemManager-1.18.2-1.el9.x86_64.rpm".into(),
                     },
@@ -181,6 +195,7 @@ mod tests {
                     pkgid: Checksums::new_sha256(hex!(
                         "ef3aa03f3f6b345b11732d34fa2b8bdd2db985a8836b6e201ad6a03bce1236f7"
                     )),
+                    size: Some(Size { package: 2435886 }),
                     location: Location {
                         href: "Packages/NetworkManager-1.51.2-1.el9.x86_64.rpm".into(),
                     },
@@ -196,6 +211,7 @@ mod tests {
                     pkgid: Checksums::new_sha256(hex!(
                         "80db4f57cd9112294c1b60b74e34d04092d74625baae43dcf1ad7a0cbac31c69"
                     )),
+                    size: Some(Size { package: 2436113 }),
                     location: Location {
                         href: "Packages/NetworkManager-1.51.2-2.el9.x86_64.rpm".into(),
                     },
@@ -231,6 +247,10 @@ mod tests {
         );
         assert_eq!(first["package"], "ModemManager");
         assert_eq!(first["architecture"], "x86_64");
+        assert_eq!(
+            first["size"], 1193301,
+            "size should be the blob size in bytes"
+        );
 
         // Verify that the old format fields are NOT present
         assert!(
@@ -238,5 +258,35 @@ mod tests {
             "should not have nested location field"
         );
         assert!(first.get("pkgid").is_none(), "should not have pkgid field");
+    }
+
+    #[test]
+    fn test_parse_missing_size() {
+        // Not every primary.xml generator emits `<size>` — it is
+        // informational (filename + checksum locate and verify the blob),
+        // so its absence must not fail the whole repo.
+        let xml = concat!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>"#,
+            r#"<metadata xmlns="http://linux.duke.edu/metadata/common" packages="1">"#,
+            r#"<package type="rpm">"#,
+            "<name>nosize</name>",
+            "<arch>x86_64</arch>",
+            r#"<version epoch="0" ver="1.0" rel="1.el9"/>"#,
+            r#"<checksum type="sha256" pkgid="YES">fdf8a5b8c7b0d6d52674489ce20991d963986efd404965b11a7213313b0cb4f8</checksum>"#,
+            r#"<location href="Packages/nosize-1.0-1.el9.x86_64.rpm"/>"#,
+            "</package>",
+            "</metadata>",
+        );
+        let packages = parse(Cursor::new(xml)).expect("missing <size> should still parse");
+        assert_eq!(packages.len(), 1);
+        assert_eq!(packages[0].size, None);
+
+        let basic: Vec<Package> = packages.into_iter().map(Package::from).collect();
+        assert_eq!(basic[0].size, None);
+        let json = serde_json::to_value(&basic).expect("failed to serialize");
+        assert!(
+            json[0].get("size").is_none(),
+            "size should be omitted when upstream has none: {json}"
+        );
     }
 }

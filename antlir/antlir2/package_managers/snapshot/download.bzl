@@ -15,6 +15,7 @@ def download(
     out_name: str | None = None,
     out: OutputArtifact | None = None,
     checksums: dict[str, str] = {},
+    size_bytes: int | None = None,
     allow_nondeterministic_downloads: bool = False,
     cache_buster: str = "",
     decompress: bool = True,
@@ -52,6 +53,7 @@ def download(
                 url,
                 sha256 = checksums.get("sha256", None),
                 sha1 = checksums.get("sha1", None),
+                size_bytes = size_bytes,
             )
         elif "sha512" in checksums:
             # Buck2's download_file only supports sha1/sha256, but some
@@ -95,6 +97,7 @@ def download(
                     metadata_run_info,
                     "verify",
                     cmd_args(checksums["sha512"], format = "--sha512={}"),
+                    cmd_args(size_bytes, format = "--size={}") if size_bytes != None else cmd_args(),
                     raw_target,
                     cmd_args(dl_output, format = "--out={}"),
                 ),

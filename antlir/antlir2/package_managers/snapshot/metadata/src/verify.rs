@@ -20,6 +20,10 @@ use snapshot_common::Checksums;
 /// the build downloads with curl and pins the bytes with this subcommand,
 /// which fails the action on mismatch.
 ///
+/// When `--size` is given, the file length is checked against it as well —
+/// this mirrors `download_file`'s `size_bytes` for the sha512-only path,
+/// where upstream publishes a size but Buck cannot check it natively.
+///
 /// When `--out` is given, the verified bytes are copied there on success, so
 /// the verified copy can serve as the action's declared output.
 #[derive(Debug, Parser)]
@@ -32,6 +36,9 @@ pub(crate) struct Verify {
     sha256: Option<String>,
     #[clap(long)]
     sha512: Option<String>,
+    /// Expected file size in bytes, when upstream publishes one
+    #[clap(long)]
+    size: Option<u64>,
     /// Copy the verified bytes here on success
     #[clap(long)]
     out: Option<PathBuf>,
@@ -41,6 +48,17 @@ impl Verify {
     pub(crate) fn run(&self) -> Result<()> {
         if self.sha1.is_none() && self.sha256.is_none() && self.sha512.is_none() {
             bail!("at least one of --sha1, --sha256 or --sha512 is required");
+        }
+        if let Some(expected) = self.size {
+            let actual = std::fs::metadata(&self.file)
+                .with_context(|| format!("failed to stat {}", self.file.display()))?
+                .len();
+            if actual != expected {
+                bail!(
+                    "size mismatch for {}: expected {expected} bytes, got {actual}",
+                    self.file.display()
+                );
+            }
         }
         let expected = Checksums::builder()
             .maybe_sha1(self.sha1.clone())
@@ -95,6 +113,7 @@ mod tests {
                 "81381f1dacd4824a6c503fd07057763099c12b8309d0abcec4000c9060cbbfa67988b2ada669ab4837fcd3d4ea6e2b8db2b9da9197d5112fb369fd006da545de"
                     .to_owned(),
             ),
+            size: None,
             out: None,
         }
         .run()
@@ -110,6 +129,7 @@ mod tests {
             sha1: None,
             sha256: None,
             sha512: Some("bb".repeat(64)),
+            size: None,
             out: None,
         }
         .run()
@@ -129,12 +149,51 @@ mod tests {
             sha1: None,
             sha256: None,
             sha512: None,
+            size: None,
             out: None,
         }
         .run()
         .expect_err("missing checksums should fail");
         assert!(
             format!("{err:#}").contains("at least one"),
+            "unexpected error: {err:#}"
+        );
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn test_verify_size_ok_and_mismatch() {
+        // "Hello world\n" is 12 bytes.
+        let path = write_temp_file("size-ok", b"Hello world\n");
+        Verify {
+            file: path.clone(),
+            sha1: None,
+            sha256: None,
+            sha512: Some(
+                "81381f1dacd4824a6c503fd07057763099c12b8309d0abcec4000c9060cbbfa67988b2ada669ab4837fcd3d4ea6e2b8db2b9da9197d5112fb369fd006da545de"
+                    .to_owned(),
+            ),
+            size: Some(12),
+            out: None,
+        }
+        .run()
+        .expect("matching size should verify");
+
+        let err = Verify {
+            file: path.clone(),
+            sha1: None,
+            sha256: None,
+            sha512: Some(
+                "81381f1dacd4824a6c503fd07057763099c12b8309d0abcec4000c9060cbbfa67988b2ada669ab4837fcd3d4ea6e2b8db2b9da9197d5112fb369fd006da545de"
+                    .to_owned(),
+            ),
+            size: Some(13),
+            out: None,
+        }
+        .run()
+        .expect_err("mismatched size should fail");
+        assert!(
+            format!("{err:#}").contains("size mismatch"),
             "unexpected error: {err:#}"
         );
         std::fs::remove_file(&path).ok();
@@ -155,6 +214,7 @@ mod tests {
                 "81381f1dacd4824a6c503fd07057763099c12b8309d0abcec4000c9060cbbfa67988b2ada669ab4837fcd3d4ea6e2b8db2b9da9197d5112fb369fd006da545de"
                     .to_owned(),
             ),
+            size: None,
             out: Some(out.clone()),
         }
         .run()

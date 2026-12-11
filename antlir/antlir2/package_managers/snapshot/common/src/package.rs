@@ -29,6 +29,13 @@ pub struct Package {
     pub architecture: String,
     /// The path to the package archive relative to the repository root.
     pub filename: String,
+    /// Size of the package archive in bytes, as published by the upstream
+    /// repo (yum `primary.xml` `<size package=...>`, deb `Packages` `Size:`).
+    /// `None` when upstream does not publish a size (not every repo
+    /// generator emits one), for `packages.json` written before this field
+    /// existed, or by a prebuilt `metadata` binary that does not emit it yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
     /// Cryptographic hash(es) for verifying the package file integrity.
     pub checksums: Checksums,
 }
@@ -58,6 +65,7 @@ mod tests {
             version: "0:5.1.8-6.el9".to_owned(),
             architecture: "x86_64".to_owned(),
             filename: "Packages/bash-5.1.8-6.el9.x86_64.rpm".to_owned(),
+            size: Some(123),
             checksums: Checksums::new_sha256([0xAA; 32]),
         }
     }
@@ -70,6 +78,7 @@ mod tests {
             version: "0.27.0-1".to_owned(),
             architecture: "all".to_owned(),
             filename: "pool/main/0/0ad-data/0ad-data-common_0.27.0-1_all.deb".to_owned(),
+            size: Some(779452),
             checksums: Checksums::new_sha256([0xBB; 32]),
         };
         assert_eq!(deb.nevra(), "0ad-data-common_0.27.0-1_all");

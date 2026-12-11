@@ -6,6 +6,15 @@
 load("//antlir/antlir2/package_managers/snapshot:snapshot_urls.bzl", "resolve_snapshot_url")
 load(":download.bzl", "download")
 
+def _pkg_size_bytes(pkg: dict[str, typing.Any]) -> int | None:
+    # `read_json` only preserves JSON numbers as Starlark ints when they fit
+    # in i32 (`json_convert` in buck2_build_api); package sizes above ~2 GiB
+    # therefore arrive as floats, while `download_file`'s `size_bytes` wants
+    # an int. Float64 represents integers exactly up to 2^53, far above any
+    # package size, so coercing back with `int()` is lossless here.
+    size = pkg.get("size")
+    return int(size) if size != None else None
+
 def _download_packages_subtargets_impl(
     actions: AnalysisActions,
     packages_jsons: dict[str, ArtifactValue],
@@ -58,6 +67,7 @@ def _download_packages_subtargets_impl(
             url = url,
             out = dl,
             checksums = checksums,
+            size_bytes = _pkg_size_bytes(pkg),
             metadata_run_info = metadata_run_info,
         )
         actions.copy_file(out, fetched)
@@ -180,6 +190,7 @@ def _download_members_impl(
             url,
             sha256 = checksums.get("sha256"),
             sha1 = checksums.get("sha1"),
+            size_bytes = _pkg_size_bytes(pkg),
         )
         actions.copy_file(out, dl)
     return []
