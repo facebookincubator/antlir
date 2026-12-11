@@ -21,7 +21,7 @@ use snapshot_common::Checksums;
 ///
 /// The upstream-shipped repomd.xml references compressed `*.gz` paths and
 /// carries only sha256 checksums — neither of which works for our snapshot
-/// + build pipeline. The build snapshots decompressed `primary.xml` /
+/// and build pipeline. The build snapshots decompressed `primary.xml` /
 /// `filelists.xml` / `other.xml`, and Buck2's `download_file` requires
 /// sha1 metadata on outputs that use content-based paths.
 ///
