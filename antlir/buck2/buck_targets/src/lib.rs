@@ -8,7 +8,7 @@
 //! Generic generation (and read-back) of buck `BUCK`/`TARGETS` files.
 //!
 //! This crate consolidates the recipe that is reimplemented across antlir for
-//! programmatically emitting buck files: a [`BuckFile`] owns the `# @generated`
+//! programmatically emitting buck files: a [`BuckFile`] owns the generated-file
 //! header, the `load(...)` statements, the `oncall(...)` line and the sorted,
 //! de-duplicated list of [`BuckTarget`]s. Rule authors implement the
 //! [`BuckTarget`] trait on their own strict types; [`Select`] models a buck2
@@ -26,14 +26,13 @@ mod to_starlark;
 
 // Re-exported so `impl_to_starlark_via_serde!` works without callers depending on
 // serde_starlark directly.
-#[doc(hidden)]
-pub use serde_starlark;
-
 pub use file::AsDynBuckTarget;
 pub use file::BuckFile;
 pub use file::Error;
 pub use select::ArchError;
 pub use select::Select;
+#[doc(hidden)]
+pub use serde_starlark;
 pub use target::BuckTarget;
 pub use target::Load;
 pub use to_starlark::ToStarlark;
