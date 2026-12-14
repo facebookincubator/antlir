@@ -26,9 +26,10 @@ use snapshot_common::Checksums;
 /// sha1 metadata on outputs that use content-based paths.
 ///
 /// This subcommand produces a repomd.xml that:
-///   - References the decompressed filenames (`repodata/primary.xml`, etc.)
-///   - Includes both sha1 and sha256 for each `<data>` block (computed
-///     from the on-disk file content).
+///
+/// - References the decompressed filenames (`repodata/primary.xml`, etc.)
+/// - Includes both sha1 and sha256 for each `<data>` block
+///   (computed from the on-disk file content).
 ///
 /// Conceptually parallel to `metadata generate deb release`.
 #[derive(Parser, Debug)]
