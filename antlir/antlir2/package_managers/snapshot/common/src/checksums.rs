@@ -133,28 +133,73 @@ impl Checksums {
     }
 }
 
+/// Incremental hasher for computing [`Checksums`] while streaming bytes
+/// to another sink (e.g. a file), without buffering or re-reading them.
+#[derive(Debug)]
+pub struct ChecksumHasher {
+    sha1_hasher: Sha1,
+    sha256_hasher: Sha256,
+    sha512_hasher: Sha512,
+    len: u64,
+}
+
+impl Default for ChecksumHasher {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ChecksumHasher {
+    pub fn new() -> Self {
+        Self {
+            sha1_hasher: Sha1::new(),
+            sha256_hasher: Sha256::new(),
+            sha512_hasher: Sha512::new(),
+            len: 0,
+        }
+    }
+
+    /// Feed the next chunk of bytes. The order must match the order the
+    /// bytes are written to the sink they are being streamed to.
+    pub fn update(&mut self, data: &[u8]) {
+        self.sha1_hasher.update(data);
+        self.sha256_hasher.update(data);
+        self.sha512_hasher.update(data);
+        self.len += data.len() as u64;
+    }
+
+    /// Total number of bytes fed to [`Self::update`] so far.
+    pub fn len(&self) -> u64 {
+        self.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    pub fn finalize(self) -> Checksums {
+        Checksums {
+            sha1: Some(self.sha1_hasher.finalize().into()),
+            sha256: Some(self.sha256_hasher.finalize().into()),
+            sha512: Some(self.sha512_hasher.finalize().into()),
+        }
+    }
+}
+
 impl Checksums {
     /// Sync reader – for sync contexts.
     pub fn from_reader<R: Read>(reader: R) -> Result<Self> {
         let mut input = BufReader::new(reader);
-        let mut sha1_hasher = Sha1::new();
-        let mut sha256_hasher = Sha256::new();
-        let mut sha512_hasher = Sha512::new();
+        let mut hasher = ChecksumHasher::new();
         let mut buf = [0u8; 64 * 1024];
         loop {
             let n = input.read(&mut buf).context("failed to read input")?;
             if n == 0 {
                 break;
             }
-            sha1_hasher.update(&buf[..n]);
-            sha256_hasher.update(&buf[..n]);
-            sha512_hasher.update(&buf[..n]);
+            hasher.update(&buf[..n]);
         }
-        Ok(Self {
-            sha1: Some(sha1_hasher.finalize().into()),
-            sha256: Some(sha256_hasher.finalize().into()),
-            sha512: Some(sha512_hasher.finalize().into()),
-        })
+        Ok(hasher.finalize())
     }
 
     /// Async variant – encapsulates async I/O so callers don't need spawn_blocking.
@@ -163,9 +208,7 @@ impl Checksums {
         R: tokio::io::AsyncRead + Unpin + Send,
     {
         use tokio::io::AsyncReadExt;
-        let mut sha1_hasher = Sha1::new();
-        let mut sha256_hasher = Sha256::new();
-        let mut sha512_hasher = Sha512::new();
+        let mut hasher = ChecksumHasher::new();
         let mut buf = [0u8; 64 * 1024];
         loop {
             let n = reader
@@ -175,15 +218,9 @@ impl Checksums {
             if n == 0 {
                 break;
             }
-            sha1_hasher.update(&buf[..n]);
-            sha256_hasher.update(&buf[..n]);
-            sha512_hasher.update(&buf[..n]);
+            hasher.update(&buf[..n]);
         }
-        Ok(Self {
-            sha1: Some(sha1_hasher.finalize().into()),
-            sha256: Some(sha256_hasher.finalize().into()),
-            sha512: Some(sha512_hasher.finalize().into()),
-        })
+        Ok(hasher.finalize())
     }
 
     /// Async helper – hash file at path without requiring caller to do blocking work.
@@ -325,6 +362,26 @@ mod tests {
                 )),
             }
         );
+    }
+
+    #[test]
+    fn test_checksum_hasher_matches_from_reader() {
+        let mut hasher = ChecksumHasher::new();
+        assert!(hasher.is_empty());
+        hasher.update(b"Hello ");
+        hasher.update(b"world\n");
+        assert_eq!(hasher.len(), 12);
+        assert!(!hasher.is_empty());
+        let streamed = hasher.finalize();
+        let from_reader =
+            Checksums::from_reader("Hello world\n".as_bytes()).expect("from_reader should succeed");
+        assert_eq!(streamed, from_reader);
+
+        // Empty input hashes the same in both paths.
+        let empty_streamed = ChecksumHasher::new().finalize();
+        let empty_reader =
+            Checksums::from_reader("".as_bytes()).expect("from_reader should succeed on empty");
+        assert_eq!(empty_streamed, empty_reader);
     }
 
     #[test]

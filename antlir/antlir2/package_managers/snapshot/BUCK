@@ -82,6 +82,37 @@ alias(
     visibility = ["PUBLIC"],
 )
 
+# TEMPORARY: standalone downloader for sha512-only snapshot downloads.
+# Buck2's `download_file` cannot verify sha512 yet; D136802098 adds that
+# support. When it lands, delete this binary and its `download/src/`
+# sources, and switch the sha512-only branch in `download.bzl`,
+# `download_from_index.bzl` and `download_packages_subtargets.bzl` back
+# to `actions.download_file`. Only http(s) URLs reach it: `download.bzl`
+# resolves `mf://` URLs to http first (see `snapshot_urls.bzl`).
+rust_binary(
+    name = "download.real",
+    srcs = glob(["download/src/**/*.rs"]),
+    crate = "download",
+    crate_root = "download/src/main.rs",
+    visibility = ["PUBLIC"],
+    deps = [
+        "anyhow",
+        "clap",
+        "reqwest",
+        "tokio",
+        "tracing",
+        "tracing-subscriber",
+        ":snapshot_common",
+    ],
+)
+
+alias(
+    name = "download",
+    # TODO: Use the MSDK version once bump lands, behind same select() as other binaries
+    actual = ":download.real",
+    visibility = ["PUBLIC"],
+)
+
 rust_binary(
     name = "snapshot.real",
     srcs = glob(["snapshot/src/**/*.rs"]),

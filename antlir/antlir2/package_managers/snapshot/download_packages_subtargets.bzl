@@ -22,6 +22,7 @@ def _download_packages_subtargets_impl(
     baseurl: str,
     packages: dict[str, typing.Any],
     metadata_run_info: RunInfo,
+    download_run_info: RunInfo,
 ):
     all_packages = []
     for _key, packages_json in packages_jsons.items():
@@ -69,6 +70,7 @@ def _download_packages_subtargets_impl(
             checksums = checksums,
             size_bytes = _pkg_size_bytes(pkg),
             metadata_run_info = metadata_run_info,
+            download_run_info = download_run_info,
         )
         actions.copy_file(out, fetched)
     return []
@@ -77,6 +79,7 @@ _download_packages_subtargets = dynamic_actions(
     impl = _download_packages_subtargets_impl,
     attrs = {
         "baseurl": dynattrs.value(str),
+        "download_run_info": dynattrs.value(RunInfo),
         "index_json": dynattrs.option(dynattrs.artifact_value()),
         "metadata_run_info": dynattrs.value(RunInfo),
         "packages": dynattrs.dict(str, dynattrs.output()),
@@ -93,6 +96,7 @@ def download_packages_subtargets(
     names: list[str],
     extension: str,
     metadata_run_info: RunInfo,
+    download_run_info: RunInfo,
 ) -> dict[str, Artifact]:
     """Download individual packages by name using the checksum index.
 
@@ -118,6 +122,7 @@ def download_packages_subtargets(
     actions.dynamic_output_new(
         _download_packages_subtargets(
             baseurl = baseurl,
+            download_run_info = download_run_info,
             index_json = index_json,
             metadata_run_info = metadata_run_info,
             packages_jsons = packages_jsons,
@@ -139,6 +144,8 @@ def _download_members_impl(
     index_json: ArtifactValue | None,
     baseurl: str,
     members: dict[str, typing.Any],
+    metadata_run_info: RunInfo,
+    download_run_info: RunInfo,
 ):
     # Index packages by nevra once: the same nevra may be listed by
     # several indexes (e.g. a deb visible under multiple components);
@@ -180,27 +187,34 @@ def _download_members_impl(
         url = resolve_snapshot_url(url)
 
         # Always use content based paths for member artifacts – they are
-        # content-addressed via sha256.
+        # content-addressed via sha256. `download` keeps sha1/sha256 on
+        # `download_file` and only falls back to the TEMPORARY standalone
+        # `download` binary when sha512 is the only known checksum
+        # (remove that fallback when D136802098 lands).
         dl = actions.declare_output(
             nevra,
             has_content_based_path = True,
         )
-        actions.download_file(
-            dl,
-            url,
-            sha256 = checksums.get("sha256"),
-            sha1 = checksums.get("sha1"),
+        fetched = download(
+            actions = actions,
+            url = url,
+            out = dl,
+            checksums = checksums,
             size_bytes = _pkg_size_bytes(pkg),
+            metadata_run_info = metadata_run_info,
+            download_run_info = download_run_info,
         )
-        actions.copy_file(out, dl)
+        actions.copy_file(out, fetched)
     return []
 
 _download_members = dynamic_actions(
     impl = _download_members_impl,
     attrs = {
         "baseurl": dynattrs.value(str),
+        "download_run_info": dynattrs.value(RunInfo),
         "index_json": dynattrs.option(dynattrs.artifact_value()),
         "members": dynattrs.dict(str, dynattrs.output()),
+        "metadata_run_info": dynattrs.value(RunInfo),
         "packages_jsons": dynattrs.dict(str, dynattrs.artifact_value()),
     },
 )
@@ -212,6 +226,8 @@ def download_members(
     index_json: Artifact | None = None,
     baseurl: str,
     nevras: list[str],
+    metadata_run_info: RunInfo,
+    download_run_info: RunInfo,
 ) -> dict[str, Artifact]:
     """Download every repo member by `{name}_{version}_{arch}` using the
     checksum index.
@@ -239,7 +255,9 @@ def download_members(
     actions.dynamic_output_new(
         _download_members(
             baseurl = baseurl,
+            download_run_info = download_run_info,
             index_json = index_json,
+            metadata_run_info = metadata_run_info,
             packages_jsons = packages_jsons,
             members = {nevra: out.as_output() for nevra, out in outputs.items()},
         ),

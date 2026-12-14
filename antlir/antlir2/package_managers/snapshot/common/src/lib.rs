@@ -9,6 +9,7 @@ mod checksums;
 mod directory;
 mod package;
 
+pub use checksums::ChecksumHasher;
 pub use checksums::ChecksumVerificationError;
 pub use checksums::Checksums;
 pub use directory::directory_checksums;
