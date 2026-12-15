@@ -11,21 +11,18 @@ load("@prelude//toolchains:genrule.bzl", "system_genrule_toolchain")
 load("@prelude//toolchains:python.bzl", "system_python_bootstrap_toolchain", "system_python_toolchain")
 load("@prelude//toolchains:remote_test_execution.bzl", "remote_test_execution_toolchain")
 load(":rust.bzl", "download_rust_toolchain")
-load("@antlir//antlir/distro/toolchain/cxx:template_placeholders.bzl", "cxx_toolchain_with_template_placeholders")
-load("@antlir//antlir/distro/toolchain/rust:defs.bzl", "distro_rust_toolchain")
+load(":template_placeholders.bzl", "cxx_toolchain_with_template_placeholders")
 
 """
 All the default toolchains, suitable for a quick demo or early prototyping.
 Most real projects should copy/paste the implementation to configure them.
 """
-# Targets configured for an antlir distro platform build with antlir's distro
-# toolchains (the distro's clang and libraries); everything else with the
-# system's.
+# The distro toolchains (antlir/distro) are not part of the OSS repo, so
+# every target here builds with the system/downloaded toolchains.
 toolchain_alias(
     name = "cxx",
     actual = select({
         "DEFAULT": ":cxx-system",
-        "antlir//antlir/distro:build-for-distro": "antlir//antlir/distro/toolchain/cxx:toolchain",
     }),
     visibility = ["PUBLIC"],
 )
@@ -68,7 +65,6 @@ toolchain_alias(
     name = "rust",
     actual = select({
         "DEFAULT": ":rust-host",
-        "antlir//antlir/distro:build-for-distro": ":rust-distro",
     }),
     visibility = ["PUBLIC"],
 )
@@ -90,16 +86,6 @@ download_rust_toolchain(
         },
     },
     visibility = ["PUBLIC"],
-)
-
-# The same downloaded rustc, linking through the distro cxx toolchain
-distro_rust_toolchain(
-    name = "rust-distro",
-    clippy_driver = ":rust-host-dist[clippy]",
-    compiler = ":rust-host-dist[rustc]",
-    default_edition = "2024",
-    rustdoc = ":rust-host-dist[rustdoc]",
-    sysroot = ":rust-host-dist",
 )
 
 # The suites apt_install and the distro toolchains install from when they
