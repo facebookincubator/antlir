@@ -191,14 +191,11 @@ def _download_members_impl(
         # `download_file` and only falls back to the TEMPORARY standalone
         # `download` binary when sha512 is the only known checksum
         # (remove that fallback when D136802098 lands).
-        dl = actions.declare_output(
-            nevra,
-            has_content_based_path = True,
-        )
+        dl = actions.declare_output(nevra)
         fetched = download(
             actions = actions,
             url = url,
-            out = dl,
+            out = dl.as_output(),
             checksums = checksums,
             size_bytes = _pkg_size_bytes(pkg),
             metadata_run_info = metadata_run_info,

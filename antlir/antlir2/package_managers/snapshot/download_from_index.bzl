@@ -40,7 +40,7 @@ def _download_from_index_impl(
         fetched = download(
             actions = actions,
             url = url,
-            out = dl,
+            out = dl.as_output(),
             checksums = checksums,
             metadata_run_info = metadata_run_info,
             download_run_info = download_run_info,
