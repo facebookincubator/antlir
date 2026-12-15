@@ -151,21 +151,11 @@ def _buck_sh_binary(*args, **kwargs):
 def _buck_sh_test(*args, **kwargs):
     _wrap_internal(fb_native.sh_test, args, kwargs)
 
-# The distro C/C++ toolchain passes -nostdinc and -nodefaultlibs, so C/C++
-# targets built for the distro get libc, libm, pthread and the C++ runtime
-# (headers and libraries) as deps, as fbsource's implicit C/C++ deps give them
-# there.
-_DISTRO_IMPLICIT_CXX_DEPS = select({
-    "DEFAULT": [],
-    "antlir//antlir/distro:build-for-distro": [
-        "antlir//antlir/distro/deps/glibc:c",
-        "antlir//antlir/distro/deps/glibc:m",
-        "antlir//antlir/distro/deps/glibc:pthread",
-        "antlir//antlir/distro/deps/libgcc:atomic",
-        "antlir//antlir/distro/deps/libgcc:gcc_s",
-        "antlir//antlir/distro/deps/libgcc:stdc++",
-    ],
-})
+# Internal builds give C/C++ targets their libc/libm/pthread/C++ runtime as
+# implicit deps of the distro toolchain; the OSS system toolchain links them
+# directly, and antlir/distro is not part of the OSS repo, so there are no
+# implicit deps to add here.
+_DISTRO_IMPLICIT_CXX_DEPS = []
 
 def _with_implicit_cxx_deps(kwargs):
     kwargs["deps"] = kwargs.get("deps", []) + _DISTRO_IMPLICIT_CXX_DEPS
