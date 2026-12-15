@@ -3,6 +3,7 @@
 # This source code is licensed under the MIT license found in the
 # LICENSE file in the root directory of this source tree.
 
+load("@prelude//utils:selects.bzl", "selects")
 # This file mirrors the internal `antlir/bzl/build_defs_impl.bzl`, but is
 # implemented on top of the standard Meta open-source shim cell instead of
 # `@fbcode_macros//`. Prefer proxying to a shim macro over calling a `native.`
@@ -247,15 +248,35 @@ def _cpp_python_extension(name: str, **_kwargs):
 # (`_unused = (...)`), and antlir/bzl/build_defs.bzl passes `named_deps` to
 # every rust rule. Antlir also generates its own implicit `-unittests` targets,
 # which the shim has no equivalent for.
+def _merge_env(env, extra):
+    return selects.apply(env, lambda env: selects.apply(extra, lambda extra: (env or {}) | (extra or {})))
+
+# This file only ever runs in the OSS repo, where the prelude Rust rules
+# have no compile_env (and no run_env outside rust_test). Fold the internal
+# split attrs back into the single `env` here so internal usage of
+# compile_env/run_env stays strictly separated.
+def _fold_split_env(kwargs, is_test: bool):
+    compile_env = kwargs.pop("compile_env", None)
+    if compile_env != None:
+        kwargs["env"] = _merge_env(kwargs.get("env", {}), compile_env)
+    if not is_test:
+        run_env = kwargs.pop("run_env", None)
+        if run_env != None:
+            kwargs["env"] = _merge_env(kwargs.get("env", {}), run_env)
+
 def _rust_unittest(*args, **kwargs):
     kwargs.pop("nodefaultlibs", None)
     kwargs.pop("allocator", None)
+    _fold_split_env(kwargs, is_test = True)
     _wrap_internal(fb_native.rust_test, args, kwargs)
 
 def _rust_binary(*, name: str, **kwargs):
     unittests = kwargs.pop("unittests", True)
     if unittests:
+        # Forward the split attrs unfolded so the generated test folds them
+        # as a test (compile_env -> env, run_env stays run-only).
         _rust_unittest(name = name + "-unittests", **kwargs)
+    _fold_split_env(kwargs, is_test = False)
     kwargs["name"] = name
     kwargs.pop("allocator", None)
     kwargs.pop("nodefaultlibs", None)
@@ -264,7 +285,10 @@ def _rust_binary(*, name: str, **kwargs):
 def _rust_library(*, name: str, **kwargs):
     unittests = kwargs.pop("unittests", True)
     if unittests:
+        # Forward the split attrs unfolded so the generated test folds them
+        # as a test (compile_env -> env, run_env stays run-only).
         _rust_unittest(name = name + "-unittests", **kwargs)
+    _fold_split_env(kwargs, is_test = False)
     kwargs["name"] = name
     kwargs.pop("autocargo", None)
     kwargs.pop("link_style", None)
