@@ -8421,7 +8421,7 @@ third_party_rust_library(
         ":serde_json-1",
         ":tinytemplate-1",
         ":tokio-1",
-        ":walkdir-2",
+        ":walkdir-3",
     ],
 )
 
@@ -15572,7 +15572,7 @@ third_party_rust_library(
         ":serde-1",
         ":serde_json-1",
         ":thiserror-2",
-        ":walkdir-2",
+        ":walkdir-3",
     ],
 )
 
@@ -25329,7 +25329,7 @@ third_party_rust_library(
         ":libc-0.2",
         ":log-0.4",
         ":notify-types-2",
-        ":walkdir-2",
+        ":walkdir-3",
     ],
 )
 
@@ -37313,7 +37313,7 @@ third_party_rust_binary(
         ":uuid-1",
         ":vt100-0.16",
         ":wait-timeout-0.2",
-        ":walkdir-2",
+        ":walkdir-3",
         ":watchman_client-0.9",
         ":which-8",
         ":whoami-2",
@@ -49903,7 +49903,7 @@ third_party_rust_library(
 
 third_party_rust_alias(
     name = "walkdir",
-    actual = ":walkdir-2",
+    actual = ":walkdir-3",
     platforms = [
         "linux-arm64",
         "linux-x86_64",
@@ -49916,47 +49916,54 @@ third_party_rust_alias(
 )
 
 http_archive(
-    name = "walkdir-2.5.0.crate",
-    sha256 = "29790946404f91d9c5d06f9874efddea1dc06c5efe94541a7d6863108e3a5e4b",
-    size_bytes = 23951,
-    strip_prefix = "walkdir-2.5.0",
-    urls = ["https://static.crates.io/crates/walkdir/2.5.0/download"],
+    name = "walkdir-3.1.0.crate",
+    sha256 = "6897e18abc193f58aec41069822e567ed64bd0a906f9fcf8165cc6e64c0f4ed7",
+    strip_prefix = "walkdir-3.1.0",
+    urls = ["https://static.crates.io/crates/walkdir/3.1.0/download"],
     visibility = [],
 )
 
 third_party_rust_library(
-    name = "walkdir-2",
-    srcs = [":walkdir-2.5.0.crate"],
+    name = "walkdir-3",
+    srcs = [":walkdir-3.1.0.crate"],
     crate = "walkdir",
-    crate_root = "walkdir-2.5.0.crate/src/lib.rs",
-    edition = "2018",
+    crate_root = "walkdir-3.1.0.crate/src/lib.rs",
+    edition = "2024",
     env = {
         "CARGO_BIN_NAME": "walkdir",
         "CARGO_CRATE_NAME": "walkdir",
-        "CARGO_MANIFEST_DIR": "walkdir-2.5.0.crate",
+        "CARGO_MANIFEST_DIR": "walkdir-3.1.0.crate",
         "CARGO_PKG_AUTHORS": "Andrew Gallant <jamslam@gmail.com>",
         "CARGO_PKG_DESCRIPTION": "Recursively walk a directory.",
         "CARGO_PKG_HOMEPAGE": "https://github.com/BurntSushi/walkdir",
         "CARGO_PKG_NAME": "walkdir",
         "CARGO_PKG_README": "README.md",
         "CARGO_PKG_REPOSITORY": "https://github.com/BurntSushi/walkdir",
-        "CARGO_PKG_RUST_VERSION": "",
-        "CARGO_PKG_VERSION": "2.5.0",
-        "CARGO_PKG_VERSION_MAJOR": "2",
-        "CARGO_PKG_VERSION_MINOR": "5",
+        "CARGO_PKG_RUST_VERSION": "1.85",
+        "CARGO_PKG_VERSION": "3.1.0",
+        "CARGO_PKG_VERSION_MAJOR": "3",
+        "CARGO_PKG_VERSION_MINOR": "1",
         "CARGO_PKG_VERSION_PATCH": "0",
         "CARGO_PKG_VERSION_PRE": "",
     },
     platform = {
-        "linux-arm64": dict(),
-        "linux-x86_64": dict(),
-        "macos-arm64": dict(),
-        "macos-x86_64": dict(),
+        "linux-arm64": dict(
+            deps = [":libc-0.2"],
+        ),
+        "linux-x86_64": dict(
+            deps = [":libc-0.2"],
+        ),
+        "macos-arm64": dict(
+            deps = [":libc-0.2"],
+        ),
+        "macos-x86_64": dict(
+            deps = [":libc-0.2"],
+        ),
         "windows-gnu": dict(
-            deps = [":winapi-util-0.1"],
+            deps = [":windows-sys-0.60"],
         ),
         "windows-msvc": dict(
-            deps = [":winapi-util-0.1"],
+            deps = [":windows-sys-0.60"],
         ),
     },
     visibility = [],
