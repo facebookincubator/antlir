@@ -92,6 +92,7 @@ load("//antlir/antlir2/features/user:user.bzl", "user_rule")
 load("//antlir/antlir2/features/usermod:usermod.bzl", "usermod_rule")
 load("//antlir/bzl:build_defs.bzl", "config")
 load("//antlir/bzl:flatten.bzl", "flatten")
+load("//antlir/bzl:internal_external.bzl", "is_facebook")
 load("//antlir/bzl:types.bzl", "types")
 load(":cfg.bzl", "feature_cfg")
 
@@ -287,7 +288,10 @@ _nested_feature_type = attrs.option(
             attrs.dict(
                 attrs.string(),
                 attrs.one_of(
-                    attrs.transition_dep(cfg = "antlir//antlir/distro/transition:to-current-distro-platform"),
+                    # antlir/distro is not part of the OSS repo, so OSS has no
+                    # distro platform to transition to and builds these deps
+                    # for the host platform instead.
+                    attrs.transition_dep(cfg = "antlir//antlir/distro/transition:to-current-distro-platform") if is_facebook else attrs.dep(),
                     attrs.dep(),
                 ),
                 doc = "ParseTimeFeature.distro_platform_deps",
