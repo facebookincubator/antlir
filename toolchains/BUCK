@@ -36,6 +36,12 @@ cxx_toolchain_with_template_placeholders(
 
 system_cxx_toolchain(
     name = "cxx-system-base",
+    # Absolute paths: rust buildscript CC/CXX/AR shims exec the compiler
+    # with os.execl (no PATH lookup), so the prelude's bare "clang" fails
+    # with ENOENT even when clang is installed.
+    archiver = "/usr/bin/ar",
+    compiler = "/usr/bin/clang",
+    cxx_compiler = "/usr/bin/clang++",
     cxx_flags = [
         "--std=c++17",
     ],
