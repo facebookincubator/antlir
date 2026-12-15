@@ -176,11 +176,21 @@ impl<S: Share> VM<S> {
             .iter()
             .flatten()
             .any(|arg| arg.contains("memory-backend-memfd"));
+        // A VM that is about to be frozen must not cache virtiofs
+        // contents in the guest, or the snapshot would serve them stale
+        // in every thaw. Resumed VMs negotiate caching with a fresh
+        // virtiofsd, which offers the normal `Always` policy again.
+        let cache_policy = if args.freeze_to.is_some() {
+            crate::share::VirtiofsCachePolicy::Never
+        } else {
+            crate::share::VirtiofsCachePolicy::Always
+        };
         let shares = Self::create_shares(
             Self::get_all_shares_opts(&all_input_dirs, &all_output_dirs),
             &state_dir,
             machine.mem_mib,
             custom_numa,
+            cache_policy,
         )?;
         let mut nics = VirtualNICs::new(machine.num_nics, machine.max_combined_channels)?;
         if nics.len() > 0 {
@@ -377,9 +387,7 @@ impl<S: Share> VM<S> {
         // If we are about to thaw from a previously failed prewarm, fail fast
         // with that failure's reasoning instead of trying to restore missing disks.
         if let Some(dir) = &self.args.thaw_from {
-            if let Err(e) = self.check_for_previous_boot_failure(dir) {
-                return Err(e);
-            }
+            self.check_for_previous_boot_failure(dir)?;
         }
 
         if self.args.first_boot_command.is_some() {
@@ -518,12 +526,14 @@ impl<S: Share> VM<S> {
         state_dir: &Path,
         mem_mb: usize,
         custom_numa: bool,
+        cache_policy: crate::share::VirtiofsCachePolicy,
     ) -> Result<Shares<S>> {
         let virtiofs_shares: Result<Vec<_>> = shares
             .into_iter()
             .enumerate()
             .map(|(i, opts)| -> Result<S> {
-                let share = S::new(opts, i, state_dir.to_path_buf());
+                let share =
+                    S::new_with_cache_policy(opts, i, state_dir.to_path_buf(), cache_policy);
                 Ok(share)
             })
             .collect();
@@ -532,6 +542,7 @@ impl<S: Share> VM<S> {
             mem_mb,
             state_dir.to_path_buf(),
             custom_numa,
+            cache_policy,
         )?;
         shares.generate_unit_files()?;
         Ok(shares)
@@ -571,7 +582,7 @@ impl<S: Share> VM<S> {
     /// `stop` comes first so the guest is quiesced and the memory image and the
     /// disk overlays describe the same instant. `mapped-ram` lays guest RAM
     /// down at fixed offsets, which keeps the artifact sparse.
-    fn freeze(&self, dir: &Path, start_ts: Instant) -> Result<()> {
+    fn freeze(&self, dir: &Path, start_ts: Instant, connected_qmp: Option<Qmp>) -> Result<()> {
         info!("Freezing VM into {}", dir.display());
         fs::create_dir_all(dir).map_err(|err| VMError::SnapshotError {
             action: "freeze",
@@ -579,7 +590,10 @@ impl<S: Share> VM<S> {
             err,
         })?;
 
-        let mut qmp = Qmp::connect(&self.qmp_file(), Duration::from_secs(60))?;
+        let mut qmp = match connected_qmp {
+            Some(qmp) => qmp,
+            None => Qmp::connect(&self.qmp_file(), Duration::from_secs(60))?,
+        };
         qmp.stop()?;
         qmp.enable_mapped_ram()?;
         qmp.migrate_to_file(&Self::state_mem(dir))?;
@@ -784,6 +798,23 @@ impl<S: Share> VM<S> {
     fn ssh_poweroff_command(&self) -> Result<Command> {
         let mut ssh_cmd = GuestSSHCommand::new()?.ssh_cmd();
         ssh_cmd.arg("nohup shutdown 1 &> /dev/null &disown");
+        Ok(ssh_cmd)
+    }
+
+    /// Drop guest caches just before freezing, once, so every thaw re-reads
+    /// virtiofs shares from the host.
+    ///
+    /// A frozen snapshot captures the guest page cache too, so a file that
+    /// was read from a virtiofs share before freezing (a test binary a
+    /// prewarm unit ran, a script it consumed) would otherwise serve its
+    /// pre-freeze contents in every thaw, no matter how often the host
+    /// edits it. That defeats iterating on a thawed VM: edit on the host,
+    /// thaw, and the guest must execute what is on the host now. Doing it
+    /// here costs one SSH round-trip per snapshot; doing it on thaw would
+    /// repeat that cost (and the re-reads) for every test that restores it.
+    fn ssh_drop_caches_command(&self) -> Result<Command> {
+        let mut ssh_cmd = GuestSSHCommand::new()?.ssh_cmd();
+        ssh_cmd.arg("sync; echo 3 > /proc/sys/vm/drop_caches");
         Ok(ssh_cmd)
     }
 
@@ -1189,7 +1220,17 @@ impl<S: Share> VM<S> {
         // Freezing is terminal for this process: snapshot the running guest and
         // tear it down rather than running any command inside it.
         if let Some(dir) = self.args.freeze_to.clone() {
-            self.freeze(&dir, start_ts)?;
+            // Connect QMP before dropping caches so `stop` is the very next
+            // action after the drop: anything the guest manages to re-read
+            // from a virtiofs share in that one round-trip window is all
+            // that can sneak back into the snapshot's cache.
+            let qmp = Qmp::connect(&self.qmp_file(), Duration::from_secs(60))?;
+            let status =
+                self.run_cmd_and_wait(self.ssh_drop_caches_command()?, &socket, start_ts)?;
+            if !status.success() {
+                return Err(VMError::SSHCommandResultError(status));
+            }
+            self.freeze(&dir, start_ts, Some(qmp))?;
             self.cleanup_vm(vm_proc, &socket, cleanup_needed, start_ts)?;
             return Ok(());
         }
@@ -1459,8 +1500,14 @@ mod test {
             args,
             pci_bridges,
             disks,
-            shares: Shares::new(vec![share], 1024, state_dir.path().to_path_buf(), false)
-                .expect("Failed to create Shares"),
+            shares: Shares::new(
+                vec![share],
+                1024,
+                state_dir.path().to_path_buf(),
+                false,
+                crate::share::VirtiofsCachePolicy::Always,
+            )
+            .expect("Failed to create Shares"),
             nics,
             state_dir: state_dir.path().to_path_buf(),
             sidecar_handles: vec![],

@@ -42,6 +42,18 @@ type Result<T> = std::result::Result<T, ShareError>;
 pub(crate) trait Share: QemuDevice {
     /// Create Share based on full set of ShareOpts
     fn new(opts: ShareOpts, id: usize, state_dir: PathBuf) -> Self;
+    /// Create Share with a virtiofs cache policy.
+    fn new_with_cache_policy(
+        opts: ShareOpts,
+        id: usize,
+        state_dir: PathBuf,
+        _cache_policy: VirtiofsCachePolicy,
+    ) -> Self
+    where
+        Self: Sized,
+    {
+        Self::new(opts, id, state_dir)
+    }
     /// Run any necessary setup to enable the Share
     fn setup(&self) -> Result<()>;
     /// Mount `Options` string for the mount unit
@@ -116,9 +128,37 @@ macro_rules! share_getters {
     };
 }
 
+/// How the guest is allowed to cache a virtiofs share.
+///
+/// `Always` lets the guest cache contents and attributes indefinitely,
+/// which is what a long-lived VM wants. `Never` makes every guest lookup
+/// revalidate against virtiofsd: a VM that is about to be frozen must use
+/// it, or the snapshot would capture cached share contents and every thaw
+/// would keep serving them after the host edits the files (the whole
+/// point of thawing instead of rebooting is that host edits are picked
+/// up). Whether the guest re-enables caching after a thaw is negotiated
+/// with the virtiofsd it resumes against, which uses `Always`.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(crate) enum VirtiofsCachePolicy {
+    #[default]
+    Always,
+    Never,
+}
+
+impl VirtiofsCachePolicy {
+    fn as_str(&self) -> &'static str {
+        match self {
+            Self::Always => "always",
+            Self::Never => "never",
+        }
+    }
+}
+
 /// `ViriofsShare` setups sharing through virtiofs
 #[derive(Debug, Default)]
 pub(crate) struct VirtiofsShare {
+    /// Cache policy handed to virtiofsd for this share
+    cache_policy: VirtiofsCachePolicy,
     /// User specified options for the share
     opts: ShareOpts,
     /// Index of the share, used to generate unique mount tag, chardev name
@@ -134,12 +174,16 @@ impl Share for VirtiofsShare {
     share_getters!();
 
     fn new(opts: ShareOpts, id: usize, state_dir: PathBuf) -> Self {
-        Self {
-            opts,
-            id,
-            state_dir,
-            mount_type: "virtiofs",
-        }
+        Self::with_cache_policy(opts, id, state_dir, VirtiofsCachePolicy::Always)
+    }
+
+    fn new_with_cache_policy(
+        opts: ShareOpts,
+        id: usize,
+        state_dir: PathBuf,
+        cache_policy: VirtiofsCachePolicy,
+    ) -> Self {
+        Self::with_cache_policy(opts, id, state_dir, cache_policy)
     }
 
     fn setup(&self) -> Result<()> {
@@ -182,6 +226,21 @@ impl QemuDevice for VirtiofsShare {
 }
 
 impl VirtiofsShare {
+    pub(crate) fn with_cache_policy(
+        opts: ShareOpts,
+        id: usize,
+        state_dir: PathBuf,
+        cache_policy: VirtiofsCachePolicy,
+    ) -> Self {
+        Self {
+            opts,
+            id,
+            state_dir,
+            mount_type: "virtiofs",
+            cache_policy,
+        }
+    }
+
     fn chardev_node(&self) -> String {
         format!("fs_chardev{}", self.id)
     }
@@ -215,27 +274,30 @@ impl VirtiofsShare {
         }
     }
 
-    /// Virtiofs requires one virtiofsd for each shared path. This command assumes
-    /// it's running as root inside container.
-    pub(crate) fn start_virtiofsd(&self) -> Result<Child> {
+    fn virtiofsd_command(&self) -> Command {
         let mut command = Command::new("/usr/libexec/virtiofsd");
         if let Some(lv) = self.virtiofsd_log_level() {
             // Override logging level for virtiofsd
             command.env("RUST_LOG", lv);
         }
-        log_command(
-            command
-                .arg("--socket-path")
-                .arg(self.socket_path())
-                .arg("--shared-dir")
-                .arg(&self.opts.path)
-                .arg("--cache")
-                .arg("always")
-                .arg("--sandbox")
-                .arg("chroot"),
-        )
-        .spawn()
-        .map_err(ShareError::VirtiofsdError)
+        command
+            .arg("--socket-path")
+            .arg(self.socket_path())
+            .arg("--shared-dir")
+            .arg(&self.opts.path)
+            .arg("--cache")
+            .arg(self.cache_policy.as_str())
+            .arg("--sandbox")
+            .arg("chroot");
+        command
+    }
+
+    /// Virtiofs requires one virtiofsd for each shared path. This command assumes
+    /// it's running as root inside container.
+    pub(crate) fn start_virtiofsd(&self) -> Result<Child> {
+        log_command(&mut self.virtiofsd_command())
+            .spawn()
+            .map_err(ShareError::VirtiofsdError)
     }
 }
 
@@ -268,6 +330,7 @@ impl<T: Share> Shares<T> {
         mem_mb: usize,
         state_dir: PathBuf,
         custom_numa: bool,
+        cache_policy: VirtiofsCachePolicy,
     ) -> Result<Self> {
         if shares.is_empty() {
             return Err(ShareError::EmptyShareError);
@@ -275,14 +338,15 @@ impl<T: Share> Shares<T> {
         // Create the unit files directory inside state_dir
         let unit_files_dir = state_dir.join("mount_units");
         fs::create_dir(&unit_files_dir).map_err(ShareError::UnitFilesDirError)?;
-        let exports_share = VirtiofsShare::new(
+        let exports_share = VirtiofsShare::with_cache_policy(
             ShareOpts {
                 path: unit_files_dir.clone(),
                 read_only: true,
                 mount_tag: Some("exports".to_string()),
             },
             usize::MAX, // Use a large id that won't conflict with user shares
-            state_dir,
+            state_dir.clone(),
+            cache_policy,
         );
         Ok(Self {
             shares,
@@ -435,8 +499,14 @@ Options=rw"#;
             mount_tag: None,
         };
         let share = VirtiofsShare::new(opts, 3, state_dir.path().to_path_buf());
-        let shares = Shares::new(vec![share], 1024, state_dir.path().to_path_buf(), false)
-            .expect("Failed to create Shares");
+        let shares = Shares::new(
+            vec![share],
+            1024,
+            state_dir.path().to_path_buf(),
+            false,
+            VirtiofsCachePolicy::Always,
+        )
+        .expect("Failed to create Shares");
 
         shares
             .generate_unit_files()
@@ -469,6 +539,31 @@ Options=rw"#;
             let share_args = qemu_args_to_string(&x.qemu_args());
             assert!(qemu_args.contains(&share_args))
         });
+    }
+
+    #[test]
+    fn test_cache_policy_reaches_virtiofsd_command() {
+        let args_for = |policy: VirtiofsCachePolicy| -> String {
+            let opts = ShareOpts {
+                path: PathBuf::from("/this/is/a/test"),
+                read_only: true,
+                mount_tag: None,
+            };
+            let share =
+                VirtiofsShare::with_cache_policy(opts, 3, PathBuf::from("/tmp/test"), policy);
+            share
+                .virtiofsd_command()
+                .get_args()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        // The warming daemon must not let the guest cache share contents,
+        // resumed daemons must offer normal caching again. Pinning the flag
+        // value here would also pass with the enum wired to nothing.
+        assert!(args_for(VirtiofsCachePolicy::Never).contains("--cache never"));
+        assert!(args_for(VirtiofsCachePolicy::Always).contains("--cache always"));
+        assert!(args_for(VirtiofsCachePolicy::Never).contains("--shared-dir /this/is/a/test"));
     }
 
     #[test]
