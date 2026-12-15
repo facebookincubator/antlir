@@ -2462,6 +2462,8 @@ buildscript_run(
     buildscript_rule = ":aws-lc-rs-1-build-script-build",
     env = {
         "CARGO_MANIFEST_LINKS": "aws_lc_rs_1_18_1_sys",
+        "DEP_AWS_LC_0_45_0_INCLUDE": "$(location :aws-lc-sys-0.45.0.crate)/aws-lc/include",
+        "DEP_AWS_LC_0_45_0_ROOT": "$(location :aws-lc-sys-0.45-build-script-main-run[out_dir])",
         "CARGO_PKG_AUTHORS": "AWS-LibCrypto",
         "CARGO_PKG_DESCRIPTION": "aws-lc-rs is a cryptographic library using AWS-LC for its cryptographic operations. This library strives to be API-compatible with the popular Rust library named ring.",
         "CARGO_PKG_HOMEPAGE": "https://github.com/aws/aws-lc-rs",
@@ -2587,6 +2589,8 @@ buildscript_run(
     name = "aws-lc-sys-0.45-build-script-main-run",
     package_name = "aws-lc-sys",
     buildscript_rule = ":aws-lc-sys-0.45-build-script-main",
+    rustc_link_lib = True,
+    rustc_link_search = True,
     env = {
         "CARGO_MANIFEST_LINKS": "aws_lc_0_45_0",
         "CARGO_PKG_AUTHORS": "AWS-LC",

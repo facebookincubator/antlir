@@ -1,1 +1,7 @@
-buildscript.run = true
+# Run the build script and translate its cargo:rustc-link-lib /
+# cargo:rustc-link-search output into -l/-L flags for consumers; without
+# this the prelude discards them and aws-lc consumers fail to link with
+# undefined aws_lc_0_45_0_* symbols.
+[buildscript.run]
+rustc_link_lib = true
+rustc_link_search = true

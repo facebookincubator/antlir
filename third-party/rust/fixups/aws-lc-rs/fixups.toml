@@ -1,1 +1,8 @@
-buildscript.run = true
+# Cargo feeds aws-lc-sys's build-script metadata to dependent build scripts
+# as DEP_AWS_LC_<version>_* env vars, and aws-lc-rs's build.rs asserts on
+# DEP_AWS_LC_0_45_0_INCLUDE before re-exporting them. The buck prelude's
+# buildscript_run does not propagate them, so provide the two the OSS build
+# needs (the rest are optional re-exports with no buck consumer).
+[buildscript.run.env]
+DEP_AWS_LC_0_45_0_INCLUDE = "$(location :aws-lc-sys-0.45.0.crate)/aws-lc/include"
+DEP_AWS_LC_0_45_0_ROOT = "$(location :aws-lc-sys-0.45-build-script-main-run[out_dir])"
