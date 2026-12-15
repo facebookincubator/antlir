@@ -29,7 +29,7 @@ def download(
         fail("when allow_nondeterministic_downloads=False, at least one checksum must be provided")
 
     filetype = url.rsplit(".", 1)[-1]
-    if not decompress or filetype not in ("xz", "gz"):
+    if not decompress or filetype not in ("xz", "gz", "zst"):
         filetype = None
 
     has_content_based_path = should_use_content_based_path(actions, checksums) if checksums else allow_nondeterministic_downloads

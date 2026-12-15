@@ -64,6 +64,7 @@ rust_binary(
         "serde_with",
         "tracing",
         "tracing-subscriber",
+        "zstd",
         ":snapshot_common",
         "//antlir/filesystem/stdio_path:stdio_path",
         "//antlir/util/cli/json_arg:json_arg",

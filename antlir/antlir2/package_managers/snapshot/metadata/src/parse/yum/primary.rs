@@ -35,6 +35,8 @@ pub(crate) struct ParsePrimary {
 
 #[derive(Debug, Deserialize)]
 struct Metadata {
+    // Empty repos publish a primary.xml with no packages at all.
+    #[serde(default)]
     package: Vec<XmlPackage>,
 }
 
@@ -83,7 +85,9 @@ impl From<XmlPackage> for Package {
             package: p.name,
             version: p.version.to_string(),
             architecture: p.arch,
-            filename: p.location.href,
+            // Some repos (e.g. Microsoft's) publish hrefs with a
+            // leading `/`, which would produce `//` in download URLs.
+            filename: p.location.href.trim_start_matches('/').to_owned(),
             size: p.size.map(|s| s.package),
             checksums: p.pkgid,
         }
@@ -219,6 +223,14 @@ mod tests {
             ],
             parse(Cursor::new(PRIMARY_XML_TXT)).expect("failed to parse test primary.xml")
         );
+    }
+
+    #[test]
+    fn test_leading_slash_href_is_normalized() {
+        let xml = r#"<metadata><package type="rpm"><name>foo</name><arch>x86_64</arch><version epoch="0" ver="1.0" rel="1"/><checksum type="sha256" pkgid="YES">aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</checksum><location href="/Packages/foo-1.0-1.x86_64.rpm"/></package></metadata>"#;
+        let packages = parse(Cursor::new(xml)).expect("failed to parse");
+        let basic: Vec<Package> = packages.into_iter().map(Package::from).collect();
+        assert_eq!(basic[0].filename, "Packages/foo-1.0-1.x86_64.rpm");
     }
 
     #[test]
