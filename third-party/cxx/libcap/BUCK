@@ -19,7 +19,7 @@ http_archive(
         "libcap/include/uapi/linux/capability.h",
         "libcap/libcap.h",
     ],
-    urls = ["https://mirrors.edge.kernel.org/pub/linux/libs/security/linux-privs/libcap2/libcap-2.66.tar.xz"],
+    urls = ["https://archive.ubuntu.com/ubuntu/pool/main/libc/libcap2/libcap2_2.66.orig.tar.xz"],
 )
 
 # cap_names.h, as libcap's Makefile makes it: _makenames, compiled with the
