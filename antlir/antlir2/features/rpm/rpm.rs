@@ -335,6 +335,19 @@ struct InstallPackage {
     package: Package,
     repo: Option<String>,
     reason: Reason,
+    /// Archive-relative href of the .rpm blob, provided by the resolver
+    /// from the repodata it resolved against. The buck2 planner joins
+    /// this with the repo's baseurl to download the blob; no snapshot
+    /// index.json lookup is involved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    href: Option<String>,
+    /// Checksums upstream published for the blob (e.g. `{"sha256": ...}`),
+    /// provided by the resolver from repodata.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    checksums: BTreeMap<String, String>,
+    /// Size of the .rpm blob in bytes, when upstream publishes one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    size: Option<u64>,
 }
 
 impl Serialize for InstallPackage {
@@ -342,11 +355,14 @@ impl Serialize for InstallPackage {
     where
         S: Serializer,
     {
-        let mut state = serializer.serialize_struct("InstallPackage", 4)?;
+        let mut state = serializer.serialize_struct("InstallPackage", 7)?;
         state.serialize_field("nevra", &self.package.nevra())?;
         state.serialize_field("package", &self.package)?;
         state.serialize_field("repo", &self.repo)?;
         state.serialize_field("reason", &self.reason)?;
+        state.serialize_field("href", &self.href)?;
+        state.serialize_field("checksums", &self.checksums)?;
+        state.serialize_field("size", &self.size)?;
         state.end()
     }
 }

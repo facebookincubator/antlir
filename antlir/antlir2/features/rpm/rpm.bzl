@@ -17,6 +17,7 @@ load(
     "feature_record",
     "new_feature_rule",
 )
+load("//antlir/antlir2/package_managers/yum:repo.bzl", "YumRepoInfo")
 load("//antlir/buck2/bzl:ensure_single_output.bzl", "ensure_single_output")
 load("//antlir/bzl:structs.bzl", "structs")
 load(":plan.bzl", "rpm_planner")
@@ -41,6 +42,7 @@ def _install_common(
     subjects: list[str | Select] | Select = [],
     deps: list[str | Select] | Select = [],
     subjects_src: str | Select | None = None,
+    yum_repos: list[str | Select] | Select = [],
 ):
     """
     Install RPMs by identifier or .rpm src
@@ -52,6 +54,11 @@ def _install_common(
     or a buck target that produces a .rpm artifact.
 
     To ergonomically use `select`, callers must disambiguate between rpm names (or, more accurately, dnf subjects)
+
+    `yum_repos` is a list of targets that provide `YumRepoInfo` (new snapshot
+    repos). When provided, the repos are attached directly to this feature
+    (like `apt`'s suite), rather than requiring them on the layer rule via
+    `dnf_available_repos` / `dnf_additional_repos`.
     """
     if rpms and (subjects or deps):
         fail("'rpms' cannot be mixed with 'subjects' or 'deps', it causes api ambiguity")
@@ -72,6 +79,11 @@ def _install_common(
     if not unnamed_deps_or_srcs:
         unnamed_deps_or_srcs = deps
 
+    # yum_repos can be a select or list
+    deps_dict = {}
+    if yum_repos:
+        deps_dict["yum_repos"] = yum_repos
+
     return ParseTimeFeature(
         feature_type = "rpm",
         plugin = "antlir//antlir/antlir2/features/rpm:rpm",
@@ -81,6 +93,7 @@ def _install_common(
         }
         if subjects_src
         else None,
+        deps = deps_dict if deps_dict else None,
         kwargs = {
             "action": action,
             "subjects": subjects,
@@ -96,7 +109,12 @@ def _install_common(
     )
 
 def rpms_install(
-    *, rpms: list[str] = [], subjects: list[str | Select] | Select = [], deps: list[str | Select] | Select = [], subjects_src: str | Select | None = None
+    *,
+    rpms: list[str] = [],
+    subjects: list[str | Select] | Select = [],
+    deps: list[str | Select] | Select = [],
+    subjects_src: str | Select | None = None,
+    yum_repos: list[str | Select] | Select = [],
 ):
     """
     Install RPMs by identifier or .rpm src
@@ -108,6 +126,10 @@ def rpms_install(
 
     If you want to `select` RPMs, you must explicitly use `subjects` (for DNF
     subjects) or `deps` (for buck targets).
+
+    `yum_repos` is a list of targets that provide `YumRepoInfo` (new snapshot
+    repos) to use for this feature. This matches the `apt` feature's suite
+    attachment model and avoids needing to specify repos on the layer.
     """
     return _install_common(
         "install",
@@ -115,10 +137,16 @@ def rpms_install(
         subjects = subjects,
         deps = deps,
         subjects_src = subjects_src,
+        yum_repos = yum_repos,
     )
 
 def rpms_upgrade(
-    *, rpms: list[str] = [], subjects: list[str | Select] | Select = [], deps: list[str | Select] | Select = [], subjects_src: str | Select | None = None
+    *,
+    rpms: list[str] = [],
+    subjects: list[str | Select] | Select = [],
+    deps: list[str | Select] | Select = [],
+    subjects_src: str | Select | None = None,
+    yum_repos: list[str | Select] | Select = [],
 ):
     """
     Force an upgrade (if possible, which includes respecting versionlock!) of
@@ -133,6 +161,7 @@ def rpms_upgrade(
         subjects = subjects,
         deps = deps,
         subjects_src = subjects_src,
+        yum_repos = yum_repos,
     )
 
 def rpms_remove_if_exists(*, rpms: list[str | Select] | Select):
@@ -284,6 +313,7 @@ def _impl(ctx: AnalysisContext) -> list[Provider]:
                 plan = ctx.attrs.plan,
                 resolve_cmd = ctx.attrs.resolve[RunInfo],
                 versionlock_hard_enforce = ctx.attrs.versionlock_hard_enforce,
+                yum_repos = ctx.attrs.yum_repos,
             ),
         ),
     ]
@@ -306,6 +336,7 @@ rpms_rule = new_feature_rule(
         # TODO: refactor this into a more obvious interface
         "unnamed_deps_or_srcs": attrs.list(attrs.one_of(attrs.dep(), attrs.source()), default = []),
         "versionlock_hard_enforce": attrs.bool(default = VERSIONLOCK_HARD_ENFORCE_SELECT),
+        "yum_repos": attrs.list(attrs.dep(providers = [YumRepoInfo]), default = []),
     },
 )
 
@@ -321,6 +352,9 @@ def _reduce_rpm_features(left: feature_record | typing.Any, right: feature_recor
     f["analysis"]["planner"]["kwargs"]["versionlock_hard_enforce"] = (
         f["analysis"]["planner"]["kwargs"]["versionlock_hard_enforce"] and right.analysis.planner.kwargs["versionlock_hard_enforce"]
     )
+    right_kwargs = structs.to_dict(right.analysis.planner)["kwargs"]
+    f["analysis"]["planner"]["kwargs"]["yum_repos"] = f["analysis"]["planner"]["kwargs"].get("yum_repos", []) + right_kwargs.get("yum_repos", [])
+
     f["analysis"]["planner"] = Planner(**f["analysis"]["planner"])
     f["analysis"] = FeatureAnalysis(**f["analysis"])
     return feature_record(**f)

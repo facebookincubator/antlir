@@ -28,7 +28,7 @@ def test_rpms(
     features: list[typing.Any] = [],
     parent_layer: str | None = None,
     dnf_additional_repos: list[str] = ["//antlir/antlir2/features/rpm/tests/repo:test-repo"],
-    dnf_available_repos: str | None = None,
+    dnf_available_repos: str | list[str] | None = None,
     dnf_versionlock: str | None = None,
     dnf_versionlock_extend: dict[str, str] | None = None,
     dnf_excluded_rpms: list[str] | None = None,

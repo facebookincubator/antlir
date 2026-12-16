@@ -24,6 +24,7 @@ import libdnf
 from antlir2_features_rpm_common import (
     AntlirError,
     compute_explicitly_installed_package_names,
+    download_info,
     drop_stale_bdb_regions,
     enable_modules,
     LockedOutput,
@@ -155,29 +156,36 @@ def resolve(out, spec, base, local_rpms, explicitly_installed_package_names):
         except KeyError:
             return None
 
+    # Each entry carries the package's download info (href + checksums)
+    # from the dnf package object itself, so the buck2 side can download
+    # the blobs without re-looking anything up in a snapshot index.json
+    # (which live or externally snapshotted repos do not have at all).
+    install = [
+        {
+            "package": package_struct(p.pkg),
+            "repo": _try_get_repoid(p),
+            "reason": REASON_TO_STRING[p.reason],
+            **download_info(p.pkg),
+        }
+        for p in base.transaction
+        if p.action
+        # See some documentation of the different actions here
+        # https://github.com/rpm-software-management/libdnf/blob/3fca06e8b1037f117ba57b5e824ea59a343b44ed/libdnf/transaction/Types.hpp#L60
+        in {
+            libdnf.transaction.TransactionItemAction_INSTALL,
+            libdnf.transaction.TransactionItemAction_REINSTALL,
+            libdnf.transaction.TransactionItemAction_DOWNGRADE,
+            libdnf.transaction.TransactionItemAction_OBSOLETE,
+            libdnf.transaction.TransactionItemAction_UPGRADE,
+            libdnf.transaction.TransactionItemAction_REASON_CHANGE,
+        }
+    ]
+
     with out as o:
         json.dump(
             {
                 "transaction_resolved": {
-                    "install": [
-                        {
-                            "package": package_struct(p.pkg),
-                            "repo": _try_get_repoid(p),
-                            "reason": REASON_TO_STRING[p.reason],
-                        }
-                        for p in base.transaction
-                        if p.action
-                        # See some documentation of the different actions here
-                        # https://github.com/rpm-software-management/libdnf/blob/3fca06e8b1037f117ba57b5e824ea59a343b44ed/libdnf/transaction/Types.hpp#L60
-                        in {
-                            libdnf.transaction.TransactionItemAction_INSTALL,
-                            libdnf.transaction.TransactionItemAction_REINSTALL,
-                            libdnf.transaction.TransactionItemAction_DOWNGRADE,
-                            libdnf.transaction.TransactionItemAction_OBSOLETE,
-                            libdnf.transaction.TransactionItemAction_UPGRADE,
-                            libdnf.transaction.TransactionItemAction_REASON_CHANGE,
-                        }
-                    ],
+                    "install": install,
                     "remove": [package_struct(p) for p in base.transaction.remove_set],
                     "module_enable": module_enable,
                 }

@@ -25,6 +25,7 @@ load(
 load("//antlir/antlir2/os:package.bzl", "get_default_os_for_package")
 # @oss-disable[end= ]: load("//antlir/antlir2/os/facebook:package.bzl", "get_default_rou_for_package")
 load("//antlir/antlir2/package_managers/dnf/rules:repo.bzl", "RepoInfo", "RepoSetInfo")
+load("//antlir/antlir2/package_managers/yum:repo.bzl", "YumRepoInfo")
 load("//antlir/bzl:build_defs.bzl", "config", "get_visibility")
 load("//antlir/bzl:constants.bzl", "REPO_CFG")
 load("//antlir/bzl:internal_external.bzl", "is_facebook")
@@ -342,7 +343,7 @@ def _impl_with_features(features: ProviderCollection, *, ctx: AnalysisContext) -
                 dnf_available_repos.append(extra_repo)
         elif RepoSetInfo in repo:
             dnf_available_repos.extend(repo[RepoSetInfo].repos)
-        elif RepoInfo in repo:
+        elif RepoInfo in repo or YumRepoInfo in repo:
             dnf_available_repos.append(repo)
         else:
             fail("Unknown type for repo {} in dnf_additional_repos: ".format(repo))
@@ -350,13 +351,16 @@ def _impl_with_features(features: ProviderCollection, *, ctx: AnalysisContext) -
     for logical_id in ctx.attrs.dnf_exclude_repos:
         to_remove = None
         for repo in dnf_available_repos:
-            if repo[RepoInfo].logical_id == logical_id:
+            if RepoInfo in repo and repo[RepoInfo].logical_id == logical_id:
                 to_remove = repo
+                break
+            # YumRepoInfo no longer has logical_id, so we don't support excluding it by logical_id
+            # (it will be matched via feature-level repos instead)
         if not to_remove:
             fail(
                 "Logical id '{}' does not match any repo ({}), remove it".format(
                     logical_id,
-                    [r[RepoInfo].logical_id for r in dnf_available_repos],
+                    [r[RepoInfo].logical_id for r in dnf_available_repos if RepoInfo in r],
                 )
             )
         dnf_available_repos.remove(to_remove)
@@ -645,7 +649,9 @@ _layer_attrs = {
             attrs.dep(providers = [RepoSetInfo]),
             attrs.list(
                 attrs.one_of(
-                    attrs.dep(providers = [RepoInfo]),
+                    # TODO: bring back providers when we only have YumRepoInfo,
+                    # right now one_of doesn't let us express X or Y provider
+                    attrs.dep(),
                     attrs.string(),
                 ),
             ),
@@ -657,7 +663,9 @@ _layer_attrs = {
     ),
     "dnf_available_repos": attrs.option(
         attrs.one_of(
-            attrs.list(attrs.dep(providers = [RepoInfo])),
+            # TODO: bring back providers when we only have YumRepoInfo,
+            # right now one_of doesn't let us express X or Y provider
+            attrs.list(attrs.dep()),
             attrs.dep(providers = [RepoSetInfo]),
         ),
         default = None,
@@ -697,6 +705,7 @@ _layer_attrs = {
         attrs.one_of(
             attrs.dep(providers = [RepoInfo]),
             attrs.dep(providers = [RepoSetInfo]),
+            attrs.dep(providers = [YumRepoInfo]),
         ),
         # the true default is populated at the macro level
         default = [],

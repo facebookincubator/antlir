@@ -14,12 +14,14 @@
 # /usr/bin/dnf itself uses /usr/libexec/platform-python, so by using that we can
 # ensure that we're using the same python that dnf itself is using
 
+import binascii
 import contextlib
 import glob
 import os
 import threading
 
 import dnf
+import hawkey
 from dnf.module.module_base import ModuleBase
 
 
@@ -67,6 +69,38 @@ def package_struct(pkg):
         "release": pkg.release,
         "arch": pkg.arch,
     }
+
+
+def download_info(pkg):
+    """
+    Download info for one resolved package, straight from the dnf
+    package object: the archive-relative href (`pkg.location`) and the
+    published blob checksum (`pkg.chksum`, the primary-metadata pkgid
+    checksum; only repository packages have one). The buck2 rpm
+    planner joins the href against the repo's baseurl and downloads
+    the blob with these checksums - no snapshot index.json re-lookup,
+    so live or externally snapshotted repos work like antlir ones.
+
+    Returns {} for packages with no repository download info (local
+    .rpm files, installed packages), which the planner never downloads.
+    """
+    href = getattr(pkg, "location", None)
+    chksum = getattr(pkg, "chksum", None)
+    if not href or not chksum:
+        return {}
+    checksum_type, checksum_value = chksum
+    if isinstance(checksum_value, (bytes, bytearray)):
+        checksum_hex = binascii.hexlify(bytes(checksum_value)).decode()
+    else:
+        checksum_hex = str(checksum_value)
+    info = {
+        "checksums": {hawkey.chksum_name(checksum_type).lower(): checksum_hex.lower()},
+        "href": href,
+    }
+    size = getattr(pkg, "downloadsize", None)
+    if size:
+        info["size"] = int(size)
+    return info
 
 
 def compute_explicitly_installed_package_names(spec, local_rpms):
