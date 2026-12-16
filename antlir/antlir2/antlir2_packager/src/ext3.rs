@@ -6,6 +6,7 @@
  */
 
 use std::fs::File;
+use std::os::unix::fs::FileExt;
 use std::path::Path;
 use std::path::PathBuf;
 
@@ -13,6 +14,7 @@ use antlir2_isolate::IsolationContext;
 use antlir2_isolate::unshare;
 use anyhow::Context;
 use anyhow::Result;
+use anyhow::ensure;
 use bytesize::ByteSize;
 use serde::Deserialize;
 use walkdir::WalkDir;
@@ -36,6 +38,19 @@ pub struct Ext3 {
 const MAPPED_OUTPUT: &str = "/__antlir2__/out/ext3";
 const BLOCK_SIZE: u64 = 4096;
 const INODE_SIZE: u64 = 256;
+
+fn free_space(image: &Path) -> Result<u64> {
+    let mut superblock = [0; 64];
+    File::open(image)?.read_exact_at(&mut superblock, 1024)?;
+    ensure!(
+        u16::from_le_bytes(superblock[56..58].try_into()?) == 0xef53,
+        "invalid ext3 superblock magic"
+    );
+    let log_block_size = u32::from_le_bytes(superblock[24..28].try_into()?);
+    ensure!(log_block_size <= 6, "invalid ext3 block size");
+    let free_blocks = u32::from_le_bytes(superblock[12..16].try_into()?);
+    Ok(u64::from(free_blocks) * (1024 << log_block_size))
+}
 
 impl PackageFormat for Ext3 {
     fn build(&self, out: &Path, layer: &Path) -> Result<()> {
@@ -116,12 +131,27 @@ impl PackageFormat for Ext3 {
                     .write(true)
                     .open(out)
                     .context("while opening image file")?;
-                let size = f.metadata().context("while getting image size")?.len();
-
-                let new_size = size + ByteSize::mib(self.free_mb);
-                f.set_len(new_size.0).context("while growing image file")?;
-                run_cmd(isol.command("resize2fs")?.arg(MAPPED_OUTPUT))
-                    .context("failed to resize ext3 archive")?;
+                let requested_free = self
+                    .free_mb
+                    .checked_mul(1024 * 1024)
+                    .context("requested ext3 free space overflows")?;
+                for _ in 0..8 {
+                    let free = free_space(out).context("while measuring ext3 free space")?;
+                    if free >= requested_free {
+                        break;
+                    }
+                    let size = f.metadata().context("while getting image size")?.len();
+                    let new_size = size
+                        .checked_add(requested_free - free)
+                        .context("ext3 image size overflows")?;
+                    f.set_len(new_size).context("while growing image file")?;
+                    run_cmd(isol.command("resize2fs")?.arg(MAPPED_OUTPUT))
+                        .context("failed to resize ext3 archive")?;
+                }
+                ensure!(
+                    free_space(out)? >= requested_free,
+                    "ext3 filesystem did not reach the requested free space"
+                );
             }
         };
 
