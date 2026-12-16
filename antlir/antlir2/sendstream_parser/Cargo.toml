@@ -22,7 +22,7 @@ hex = { version = "0.4.3", features = ["alloc"] }
 nix = { version = "0.32.0", features = ["dir", "event", "hostname", "inotify", "ioctl", "mman", "mount", "net", "poll", "pthread", "ptrace", "reboot", "resource", "sched", "signal", "term", "time", "user", "zerocopy"] }
 nom = "8"
 num_enum = "0.7.6"
-serde = { version = "1.0.229", features = ["derive", "rc"], optional = true }
+serde = { version = "1.0.230", features = ["derive", "rc"], optional = true }
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["full", "test-util", "tracing"] }
 tokio-util = { version = "0.7.20", features = ["full"] }
@@ -30,7 +30,7 @@ uuid = { version = "1.29.3", features = ["rng-getrandom", "serde", "v4", "v5", "
 
 [dev-dependencies]
 quickcheck = "1.1"
-serde = { version = "1.0.229", features = ["derive", "rc"] }
+serde = { version = "1.0.230", features = ["derive", "rc"] }
 similar-asserts = "2.0.0"
 
 [features]
