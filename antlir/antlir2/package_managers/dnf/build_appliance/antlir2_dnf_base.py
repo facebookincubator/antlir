@@ -144,6 +144,8 @@ def add_repos(*, base: dnf.Base, repos_dir: Path) -> None:
         repo = dnf.repo.Repo(id, conf)
         repo.baseurl = [basedir.as_uri()]
         base.repos.add(repo)
+        # Try to copy solv files for perf, but don't fail if they are missing
+        # (new YumRepoInfo repos don't have solv, and we fall back to parsing XML)
         try:
             shutil.copyfile(
                 basedir / "repodata" / f"{id}.solv",
@@ -153,20 +155,18 @@ def add_repos(*, base: dnf.Base, repos_dir: Path) -> None:
                 basedir / "repodata" / f"{id}-filenames.solvx",
                 Path(base.conf.cachedir) / f"{id}-filenames.solvx",
             )
-            # copy repomd.xml and any other repodata files into dnf's cache dir
-            # so that we can use `fill_sack_from_repos_in_cache` to force usage
-            # of pre-built solv caches
-            repo_cache_dir = Path(repo._repo.getCachedir())
-            os.makedirs(repo_cache_dir / "repodata", exist_ok=True)
-            for f in (basedir / "repodata").iterdir():
-                shutil.copy(f, repo_cache_dir / "repodata" / f.name)
         except FileNotFoundError as e:
             log.warning(
                 f"could not copy .solv files, dnf will be substantially slower! {e}"
             )
-            # Forcibly crash internally since this is such a huge performance
-            # regression - if it stops working we need to know immediately
-            # @oss-disable[end= ]: raise e
+
+        # copy repomd.xml and any other repodata files into dnf's cache dir
+        # so that we can use `fill_sack_from_repos_in_cache` to force usage
+        # of pre-built solv caches when available, or at least have repodata
+        repo_cache_dir = Path(repo._repo.getCachedir())
+        os.makedirs(repo_cache_dir / "repodata", exist_ok=True)
+        for f in (basedir / "repodata").iterdir():
+            shutil.copy(f, repo_cache_dir / "repodata" / f.name)
 
 
 def _versionlock_query(

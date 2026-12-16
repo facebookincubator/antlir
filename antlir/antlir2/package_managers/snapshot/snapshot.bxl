@@ -77,36 +77,18 @@ def _require_storage(snapshottable, target_label):
         fail("Target {} missing snapshot_storage".format(target_label))
     return snapshottable.snapshot_storage
 
-def _metadata_checksums(actions, metadata_bin, tree, identifier: str):
-    checksums = actions.declare_output(
-        "metadata-checksums-{}.json".format(identifier),
-        has_content_based_path = True,
-    )
-    actions.run(
-        cmd_args(
-            metadata_bin,
-            "directory-checksums",
-            cmd_args(tree, format = "--tree={}"),
-            cmd_args(checksums.as_output(), format = "--out={}"),
-        ),
-        category = "snapshot_metadata_checksums",
-        identifier = identifier,
-    )
-    return checksums
-
 def _prepare_impl(ctx: bxl.Context):
-    metadata_bin_target = ctx.unconfigured_sub_targets("//antlir/antlir2/package_managers/snapshot:metadata")
-    bxl_actions = ctx.bxl_actions(exec_deps = [metadata_bin_target])
+    bxl_actions = ctx.bxl_actions()
     actions = bxl_actions.actions
-    metadata_bin = bxl_actions.exec_deps[metadata_bin_target][RunInfo]
     timestamp = ctx.cli_args.timestamp
+    rewrite_unchanged = ctx.cli_args.rewrite_unchanged
 
     targets_config = []
     root = _snapshot_root(ctx)
     existing_snapshots = _existing_snapshot_labels(ctx, root)
 
     flat_targets = [t for targets in ctx.cli_args.target for t in targets]
-    for target_index, target_label in enumerate(flat_targets):
+    for _target_index, target_label in enumerate(flat_targets):
         # Avoid stacking conflicting cpu modifiers: if ctx.modifiers already contains a cpu modifier,
         # we need to handle yum arch modifier carefully.
         base_modifiers = [m for m in ctx.modifiers if "cpu:" not in m]
@@ -127,31 +109,30 @@ def _prepare_impl(ctx: bxl.Context):
             # Yum: collect per-arch metadata in one grouped entry so Rust
             # doesn't need to re-group by (package, name).
             arches = []
-            for arch_index, arch_name in enumerate(snapshottable.arches):
+            for _arch_index, arch_name in enumerate(snapshottable.arches):
                 modifier = arch_to_platform(arch_name)
                 arch_target = ctx.configured_targets(
                     target_label,
                     modifiers = base_modifiers + [modifier],
                 )
                 arch_snap = ctx.analysis(arch_target).providers()[SnapshottableInfo]
-                previous_metadata_tree = None
-                if has_previous:
+                # Cheap unchanged check: read only the previous target's
+                # entrypoint checksums from its provider - never build its
+                # metadata tree. With --rewrite-unchanged, skip even that.
+                previous_repomd_checksums = None
+                if has_previous and not rewrite_unchanged:
                     previous_target = ctx.configured_targets(
                         snapshot_label,
                         modifiers = base_modifiers + [modifier],
                     )
-                    previous_metadata_tree = ctx.analysis(previous_target).providers()[SnapshottableInfo].metadata_tree
-                identifier = "{}-{}".format(target_index, arch_index)
+                    previous_repomd_checksums = ctx.analysis(previous_target).providers()[YumRepoInfo].repomd_checksums or None
                 arches.append({
                     "arch": arch_name,
                     "arch_modifier": modifier,
-                    "metadata_checksums": _metadata_checksums(actions, metadata_bin, arch_snap.metadata_tree, identifier + "-new"),
                     "metadata_tree": arch_snap.metadata_tree,
                     "packages_baseurl": arch_snap.packages_baseurl,
                     "packages_indexes": arch_snap.packages_indexes,
-                    "previous_metadata_checksums": _metadata_checksums(actions, metadata_bin, previous_metadata_tree, identifier + "-previous")
-                    if previous_metadata_tree
-                    else None,
+                    "previous_repomd_checksums": previous_repomd_checksums,
                 })
 
             targets_config.append({
@@ -169,13 +150,16 @@ def _prepare_impl(ctx: bxl.Context):
             deb_info = providers[DebSuiteInfo]
             components = sorted({c.name: True for c in deb_info.components}.keys())
 
-            previous_metadata_tree = None
-            if has_previous:
+            # Cheap unchanged check: read only the previous target's
+            # entrypoint checksums from its provider - never build its
+            # metadata tree. With --rewrite-unchanged, skip even that.
+            previous_inrelease_checksums = None
+            if has_previous and not rewrite_unchanged:
                 previous_target = ctx.configured_targets(
                     snapshot_label,
                     modifiers = base_modifiers,
                 )
-                previous_metadata_tree = ctx.analysis(previous_target).providers()[SnapshottableInfo].metadata_tree
+                previous_inrelease_checksums = ctx.analysis(previous_target).providers()[DebSuiteInfo].inrelease_checksums or None
 
             targets_config.append({
                 "architectures": snapshottable.arches,
@@ -185,14 +169,11 @@ def _prepare_impl(ctx: bxl.Context):
                 "distribution": deb_info.distribution,
                 "kind": "deb",
                 "members_allowlist": snapshottable.members_allowlist,
-                "metadata_checksums": _metadata_checksums(actions, metadata_bin, snapshottable.metadata_tree, "{}-new".format(target_index)),
                 "metadata_tree": snapshottable.metadata_tree,
                 "package_subtargets": snapshottable.package_subtargets,
                 "packages_baseurl": snapshottable.packages_baseurl,
                 "packages_indexes": snapshottable.packages_indexes,
-                "previous_metadata_checksums": _metadata_checksums(actions, metadata_bin, previous_metadata_tree, "{}-previous".format(target_index))
-                if previous_metadata_tree
-                else None,
+                "previous_inrelease_checksums": previous_inrelease_checksums,
                 "snapshot_storage": storage,
                 "source_label": str(target_label),
                 "target_name": target.label.name,
@@ -207,18 +188,12 @@ def _prepare_impl(ctx: bxl.Context):
         if tc["kind"] == "yum":
             for arch in tc["arches"]:
                 ctx.output.ensure(arch["metadata_tree"])
-                ctx.output.ensure(arch["metadata_checksums"])
-                if arch["previous_metadata_checksums"]:
-                    ctx.output.ensure(arch["previous_metadata_checksums"])
                 for idx in arch["packages_indexes"]:
                     ctx.output.ensure(idx)
         else:
             ctx.output.ensure(tc["metadata_tree"])
-            ctx.output.ensure(tc["metadata_checksums"])
             if tc["members_allowlist"]:
                 ctx.output.ensure(tc["members_allowlist"])
-            if tc["previous_metadata_checksums"]:
-                ctx.output.ensure(tc["previous_metadata_checksums"])
             for idx in tc["packages_indexes"]:
                 ctx.output.ensure(idx)
 
@@ -227,6 +202,10 @@ def _prepare_impl(ctx: bxl.Context):
 prepare = bxl_main(
     impl = _prepare_impl,
     cli_args = {
+        "rewrite-unchanged": cli_args.bool(
+            False,
+            doc = "Rewrite BUCK files even if unchanged: skip analyzing previous snapshot targets entirely (no previous metadata tree, no entrypoint comparison)",
+        ),
         "snapshot_root": cli_args.string(doc = "Cell-qualified package the generated BUCK files go under"),
         "target": cli_args.list(cli_args.target_expr()),
         "timestamp": cli_args.string(doc = "Timestamp string for the snapshot (e.g. 2026-05-21+15:00:00)"),

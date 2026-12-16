@@ -4,8 +4,8 @@
 # LICENSE file in the root directory of this source tree.
 
 load("//antlir/antlir2/bzl:platform.bzl", "arch_to_platform", "rule_with_default_target_platform")
+load("//antlir/antlir2/package_managers/dnf/rules:repo.bzl", "add_solv_files", "dnf_safe_id")
 load("//antlir/antlir2/package_managers/snapshot:download.bzl", "download")
-load("//antlir/antlir2/package_managers/snapshot:download_from_index.bzl", "download_from_index")
 load(
     "//antlir/antlir2/package_managers/snapshot:download_packages_subtargets.bzl",
     "download_members",
@@ -25,6 +25,7 @@ _SNAPSHOT_CACHE_BUSTER = read_config("antlir_snapshot", "cache_buster", "")
 YumRepoInfo = provider(
     fields = {
         "baseurl": str,
+        "dnf_safe_id": str,
         # GPG key artifacts this repo's packages are signed with.
         "gpg_keys": list[Artifact],
         # Member .rpm artifacts keyed by `{name}_{version}_{arch}`. This is
@@ -32,6 +33,14 @@ YumRepoInfo = provider(
         # arch (plus arch-independent ones like `noarch`) are present.
         "members": dict[str, Artifact],
         "packages_json": Artifact,
+        "repodata": Artifact,
+        # The upstream repodata directory (`repodata/` subtree, as
+        # published), before solv files are added for dnf.
+        "repodata_dir": Artifact,
+        # Checksums pinning this repo's repomd.xml entrypoint (empty for
+        # upstream repos). The snapshotter compares these against the new
+        # tree's repomd.xml for its cheap unchanged check.
+        "repomd_checksums": dict[str, str],
     }
 )
 
@@ -41,124 +50,82 @@ def _repo_impl(ctx: AnalysisContext) -> list[Provider]:
         baseurl += "/"
     baseurl = baseurl.format(arch = ctx.attrs._arch)
 
-    # If index_checksums is provided (snapshotted repo), download index.json
-    # and then use it to fetch all other blobs with verified checksums via
-    # dynamic deps. Otherwise fall back to the old nondeterministic repomd.xml
-    # path for upstream repos.
-    index_json = None
-    if ctx.attrs.index_checksums:
-        # Download the index.json that maps relpath → {sha1, sha256}
-        index_json = download(
-            actions = ctx.actions,
-            out_name = "index.json",
-            url = baseurl + "index.json",
-            checksums = ctx.attrs.index_checksums,
-            allow_nondeterministic_downloads = False,
-            download_run_info = ctx.attrs._download_bin[RunInfo],
-        )
-
-        # Download all metadata files we need for building the snapshot tree
-        # and for generating canonical repomd.xml, using checksums from index.
-        needed = [
-            "packages.json",
-            "repodata/primary.xml",
-            "repodata/filelists.xml",
-            "repodata/other.xml",
-        ]
-        from_index = download_from_index(
-            actions = ctx.actions,
-            index_json = index_json,
-            baseurl = baseurl,
-            relpaths = needed,
-            metadata_run_info = ctx.attrs._metadata_bin[RunInfo],
-            download_run_info = ctx.attrs._download_bin[RunInfo],
-        )
-
-        # For compatibility with existing generate logic, map to same struct shape
-        # as download_repodata would produce.
-        repodata = struct(
-            packages_json = from_index["packages.json"],
-            primary_xml = from_index["repodata/primary.xml"],
-            filelists_xml = from_index["repodata/filelists.xml"],
-            other_xml = from_index["repodata/other.xml"],
-        )
-    else:
-        # Old path for non-snapshotted upstream repos – download repomd.xml
-        # nondeterministically and parse it.
-        repomd_xml = download(
-            actions = ctx.actions,
-            out_name = "repomd.xml",
-            url = baseurl + "repodata/repomd.xml",
-            metadata_run_info = ctx.attrs._metadata_bin[RunInfo],
-            download_run_info = ctx.attrs._download_bin[RunInfo],
-            checksums = {},
-            allow_nondeterministic_downloads = True,
-            cache_buster = ctx.attrs._cache_buster,
-        )
-
-        repomd_json = ctx.actions.declare_output("repomd.json")
-        ctx.actions.run(
-            cmd_args(
-                ctx.attrs._metadata_bin[RunInfo],
-                "parse",
-                "yum",
-                "repomd",
-                repomd_xml,
-                repomd_json.as_output(),
-            ),
-            category = "parse",
-            identifier = "repomd.xml",
-        )
-
-        repodata = download_repodata(
-            actions = ctx.actions,
-            repomd_json = repomd_json,
-            baseurl = baseurl,
-            metadata_run_info = ctx.attrs._metadata_bin[RunInfo],
-            download_run_info = ctx.attrs._download_bin[RunInfo],
-        )
-
-    # Generate a canonical `repomd.xml` that references the decompressed
-    # repodata files with both sha1 + sha256 checksums (the upstream version
-    # carries only sha256 and points at compressed `.gz` paths we don't
-    # snapshot). The canonical version is what gets snapshotted, so the
-    # next build sees it as repomd.xml.
-    generated_repomd_xml = ctx.actions.declare_output(
-        "generated-repomd.xml",
+    # Repodata is the only entrypoint: download repomd.xml from the
+    # baseurl, parse it, then fetch primary/filelists/other with the
+    # checksums repomd.xml itself publishes. No index.json is consulted,
+    # so repos snapshotted outside antlir (or plain live repos, whose
+    # repomd.xml changes over time) work exactly like antlir snapshots.
+    # `repomd_checksums` optionally pins the repomd.xml bytes (sha1/256
+    # of repomd.xml itself); without it the entrypoint download is
+    # nondeterministic and everything after it is pinned by the
+    # checksums inside repomd.xml.
+    repomd_checksums = ctx.attrs.repomd_checksums
+    repomd_xml = download(
+        actions = ctx.actions,
+        out_name = "repomd.xml",
+        url = baseurl + "repodata/repomd.xml",
+        metadata_run_info = ctx.attrs._metadata_bin[RunInfo],
+        download_run_info = ctx.attrs._download_bin[RunInfo],
+        checksums = repomd_checksums,
+        allow_nondeterministic_downloads = not repomd_checksums,
+        cache_buster = ctx.attrs._cache_buster,
     )
+
+    repomd_json = ctx.actions.declare_output("repomd.json")
     ctx.actions.run(
         cmd_args(
             ctx.attrs._metadata_bin[RunInfo],
-            "generate",
+            "parse",
             "yum",
             "repomd",
-            cmd_args(repodata.primary_xml, format = "--primary-xml={}"),
-            cmd_args(repodata.filelists_xml, format = "--filelists-xml={}"),
-            cmd_args(repodata.other_xml, format = "--other-xml={}"),
-            generated_repomd_xml.as_output(),
+            repomd_xml,
+            repomd_json.as_output(),
         ),
-        category = "generate",
+        category = "parse",
         identifier = "repomd.xml",
+        # Input is nondeterministic curl, so not dedupe-eligible
     )
 
+    repodata = download_repodata(
+        actions = ctx.actions,
+        repomd_json = repomd_json,
+        repomd_xml = repomd_xml,
+        baseurl = baseurl,
+        metadata_run_info = ctx.attrs._metadata_bin[RunInfo],
+        download_run_info = ctx.attrs._download_bin[RunInfo],
+    )
+
+    repo_id = dnf_safe_id(ctx.label.name)
+
+    # dnf consumes the upstream repodata directory directly (it is
+    # what every live yum repo serves); only the .solv files dnf
+    # would otherwise build on first use are added.
+    repodata_with_solv = add_solv_files(
+        actions = ctx.actions,
+        makecache = ctx.attrs._makecache[RunInfo],
+        repo_id = repo_id,
+        plain_repodata = repodata.dir,
+        repodata_in_subdir = False,
+    )
+
+    # The snapshot tree stores the repo exactly as published:
+    # repodata blobs at their repomd hrefs plus the parsed package
+    # index the snapshotter needs to regenerate targets.
     metadata_tree = ctx.actions.copied_dir(
         "snapshottable_metadata",
         {
             "packages.json": repodata.packages_json,
-            "repodata/filelists.xml": repodata.filelists_xml,
-            "repodata/other.xml": repodata.other_xml,
-            "repodata/primary.xml": repodata.primary_xml,
-            "repodata/repomd.xml": generated_repomd_xml,
+            "repodata": repodata.dir,
         },
+        has_content_based_path = False,
     )
 
     # Package aliases expose individual .rpms by name (first match wins),
-    # using the checksum index with content based paths.
+    # using the checksums parsed from repodata's primary.xml.
     aliases = sorted({a: True for a in ctx.attrs.package_subtargets + ctx.attrs.package_aliases_subtargets}.keys())
     alias_outputs = download_packages_subtargets(
         actions = ctx.actions,
         packages_jsons = {"packages": repodata.packages_json},
-        index_json = index_json,
         baseurl = baseurl,
         names = aliases,
         extension = ".rpm",
@@ -180,7 +147,6 @@ def _repo_impl(ctx: AnalysisContext) -> list[Provider]:
     member_outputs = download_members(
         actions = ctx.actions,
         packages_jsons = {"packages": repodata.packages_json},
-        index_json = index_json,
         baseurl = baseurl,
         nevras = member_nevras,
         metadata_run_info = ctx.attrs._metadata_bin[RunInfo],
@@ -202,18 +168,24 @@ def _repo_impl(ctx: AnalysisContext) -> list[Provider]:
                     DefaultInfo(
                         sub_targets = {
                             "packages.json": [DefaultInfo(repodata.packages_json)],
+                            "repodata": [DefaultInfo(repodata_with_solv)],
                         }
                     )
                 ],
                 "package_aliases_subtargets": [DefaultInfo(sub_targets = alias_subtargets)],
                 "packages": [DefaultInfo(sub_targets = member_subtargets)],
+                "repodata": [DefaultInfo(repodata_with_solv)],
             }
         ),
         YumRepoInfo(
+            dnf_safe_id = repo_id,
             baseurl = baseurl,
             gpg_keys = [dep[DefaultInfo].default_outputs[0] for dep in ctx.attrs.gpg_keys],
             members = member_outputs,
             packages_json = repodata.packages_json,
+            repomd_checksums = ctx.attrs.repomd_checksums,
+            repodata = repodata_with_solv,
+            repodata_dir = repodata.dir,
         ),
         SnapshottableInfo(
             metadata_tree = metadata_tree,
@@ -241,16 +213,10 @@ _repo = rule(
             default = [],
             doc = "GPG key targets (e.g. from `fbcode//antlir/rpm/facebook:fb_repo_gpg_keys/...`) that this repo's packages are signed with. Exposed via `YumRepoInfo` and referenced by generated targets via `SnapshottableInfo.attrs`.",
         ),
-        "index_checksums": attrs.dict(
-            attrs.string(),
-            attrs.string(),
-            default = {},
-            doc = "Checksum for the index file (repomd.xml) that contains sha1+sha256 of other blobs",
-        ),
         "members": attrs.list(
             attrs.string(),
             default = [],
-            doc = "`{name}_{version}_{arch}` identifiers of every package in the repo. The snapshot binary emits this; the rule downloads all applicable members (via the index) and exposes them as `packages` subtargets and in `YumRepoInfo`. Only members for the current analysis arch are materialized.",
+            doc = "`{name}_{version}_{arch}` identifiers of every package in the repo. The snapshot binary emits this; the rule downloads all applicable members (checksums from primary.xml, via packages.json) and exposes them as `packages` subtargets and in `YumRepoInfo`. Only members for the current analysis arch are materialized.",
         ),
         "members_compressed": attrs.dict(
             attrs.string(),
@@ -260,6 +226,12 @@ _repo = rule(
         ),
         "package_aliases_subtargets": attrs.list(attrs.string(), default = [], doc = "List of package names to expose as `package_aliases_subtargets`"),
         "package_subtargets": attrs.list(attrs.string(), default = [], doc = "Deprecated alias for `package_aliases_subtargets`"),
+        "repomd_checksums": attrs.dict(
+            attrs.string(),
+            attrs.string(),
+            default = {},
+            doc = "Checksums (sha1/sha256/sha512 hex) of `repodata/repomd.xml` itself at the baseurl, keyed by checksum type. When given, the repomd.xml entrypoint download is verified against them; when empty, it is downloaded nondeterministically and everything after it is pinned by the checksums inside repomd.xml. No index.json is ever consulted.",
+        ),
         "snapshot_buck_file": attrs.option(
             attrs.string(),
             default = None,
@@ -290,6 +262,11 @@ _repo = rule(
             attrs.exec_dep(
                 providers = [RunInfo],
                 default = "//antlir/antlir2/package_managers/snapshot:download",
+            ),
+        ),
+        "_makecache": attrs.default_only(
+            attrs.exec_dep(
+                default = "antlir//antlir/antlir2/package_managers/dnf/rules/makecache:makecache",
             ),
         ),
         "_metadata_bin": attrs.default_only(

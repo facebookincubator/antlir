@@ -7,10 +7,8 @@
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
-use std::io::Write as _;
 use std::path::Path;
 use std::path::PathBuf;
-use std::str::FromStr as _;
 
 use anyhow::Context;
 use anyhow::Result;
@@ -18,8 +16,6 @@ use anyhow::bail;
 use chrono::Utc;
 use clap::Parser;
 use find_root::find_repo_root;
-use futures::StreamExt as _;
-use json_arg::JsonFile;
 use serde::Deserialize;
 use snapshot_common::Checksums;
 use snapshot_common::Package;
@@ -51,13 +47,12 @@ struct YumArchConfig {
     metadata_tree: PathBuf,
     packages_baseurl: String,
     packages_indexes: Vec<PathBuf>,
+    /// Entrypoint checksums of the previously generated snapshot for
+    /// this arch (read from its `YumRepoInfo` by `snapshot.bxl`), if it
+    /// has ever been snapshotted. Absent under `--rewrite-unchanged`,
+    /// which skips the comparison entirely.
     #[serde(default)]
-    metadata_checksums: Option<PathBuf>,
-    /// Checksums of the previously generated snapshot's metadata tree
-    /// for this arch (from `snapshot.bxl`), if it has ever been
-    /// snapshotted.
-    #[serde(default)]
-    previous_metadata_checksums: Option<PathBuf>,
+    previous_repomd_checksums: Option<Checksums>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -85,10 +80,11 @@ struct TargetConfig {
     // Deb-only
     #[serde(default)]
     metadata_tree: Option<PathBuf>,
+    /// Entrypoint checksums of the previously generated snapshot (read
+    /// from its `DebSuiteInfo` by `snapshot.bxl`), if it has ever been
+    /// snapshotted. Absent under `--rewrite-unchanged`.
     #[serde(default)]
-    metadata_checksums: Option<PathBuf>,
-    #[serde(default)]
-    previous_metadata_checksums: Option<PathBuf>,
+    previous_inrelease_checksums: Option<Checksums>,
     #[serde(default)]
     packages_baseurl: Option<String>,
     #[serde(default)]
@@ -148,7 +144,9 @@ pub(crate) struct Snapshot {
 
     /// Rewrite BUCK files even if we believe the snapshot to be unchanged. Use
     /// for any format changes to the BUCK files that do not change the actual
-    /// underlying representation of the snapshot.
+    /// underlying representation of the snapshot. Skips the unchanged check
+    /// entirely: previous snapshot targets are not even analyzed, so their
+    /// metadata trees are never built and no entrypoint comparison runs.
     #[clap(long)]
     rewrite_unchanged: bool,
 }
@@ -156,11 +154,11 @@ pub(crate) struct Snapshot {
 struct ArchResult {
     arch: String,
     arch_modifier: String,
-    index_checksums: Checksums,
+    repomd_checksums: Checksums,
 }
 
 struct DebResult {
-    index_checksums: Checksums,
+    inrelease_checksums: Checksums,
 }
 
 fn read_allowlist(project_root: &Path, path: &Path) -> Result<BTreeSet<String>> {
@@ -208,42 +206,40 @@ impl Snapshot {
             snapshot_root: &self.snapshot_root,
             targets: &self.targets,
             timestamp: &timestamp,
+            rewrite_unchanged: self.rewrite_unchanged,
         })
         .await
         .context("buck2 bxl preparation failed")?;
         bxl_pb.finish_with_message("buck2 bxl prepare complete");
 
-        // As early as possible after prepare (which materializes the
-        // metadata trees): the BXL also materialized the previous
-        // snapshot's metadata tree for every target, so just compare
-        // the two checksum files produced by the BXL. The metadata
-        // determines the package indexes, so equality means nothing
-        // could have changed. Skip all uploads/downloads and BUCK
-        // rewrites for unchanged targets.
-        let mut skipped = unchanged_targets(&config, &project_root);
+        // Cheap unchanged check, right after prepare: hash just the
+        // entrypoint file (repomd.xml / InRelease) inside each freshly
+        // built metadata tree and compare against the checksums the
+        // previous snapshot was pinned with. The entrypoint recursively
+        // pins everything downstream, so equality means nothing could
+        // have changed; skip uploads/downloads and BUCK rewrites for
+        // those targets. `--rewrite-unchanged` skips even this: prepare
+        // never analyzed the previous targets, and no comparison runs.
+        let skipped = if self.rewrite_unchanged {
+            BTreeSet::new()
+        } else {
+            unchanged_targets(&config, &project_root)
+        };
         for target in &config.targets {
             if skipped.contains(&target.target_name) {
                 info!(
                     target_name = target.target_name,
-                    "skipping snapshot: metadata unchanged"
+                    "skipping snapshot: entrypoint unchanged"
                 );
             }
         }
         if !config.targets.is_empty() && skipped.len() == config.targets.len() {
-            if self.rewrite_unchanged {
-                skipped.clear();
-                warn!(
-                    "metadata unchanged for {} target(s), but snapshotting anyway",
-                    skipped.len()
-                );
-            } else {
-                warn!(
-                    "{}: metadata unchanged for {} target(s), skipping snapshot",
-                    super::unchanged::SKIP_MARKER,
-                    skipped.len()
-                );
-                return Err(SkippedNoChanges.into());
-            }
+            warn!(
+                "{}: entrypoint unchanged for {} target(s), skipping snapshot",
+                super::unchanged::SKIP_MARKER,
+                skipped.len()
+            );
+            return Err(SkippedNoChanges.into());
         }
 
         let mut described = Vec::new();
@@ -386,6 +382,7 @@ struct BxlPrepareRequest<'a> {
     snapshot_root: &'a str,
     targets: &'a [String],
     timestamp: &'a str,
+    rewrite_unchanged: bool,
 }
 
 async fn run_bxl_prepare(
@@ -395,6 +392,7 @@ async fn run_bxl_prepare(
         snapshot_root,
         targets,
         timestamp,
+        rewrite_unchanged,
     }: BxlPrepareRequest<'_>,
 ) -> Result<SnapshotConfig> {
     let mut args: Vec<String> = vec![
@@ -420,6 +418,9 @@ async fn run_bxl_prepare(
     for target in targets {
         args.push("--target".to_owned());
         args.push(target.clone());
+    }
+    if rewrite_unchanged {
+        args.push("--rewrite-unchanged=true".to_owned());
     }
 
     let mut cmd = Command::new(buck2);
@@ -466,12 +467,12 @@ async fn run_bxl_prepare(
 }
 
 /// Generic snapshot of a single metadata tree + package indexes, used for both
-/// yum and deb. It builds a JSON index file that maps every file in the
-/// snapshot (metadata files + packages) to its checksums, stores that index
-/// in Manifold at `index.json`, and returns the checksums for the index file
-/// itself. This way the generated BUCK file only needs to carry the checksum
-/// for the index, and buck2 can download any other file via dynamic deps
-/// using the index.
+/// yum and deb. It uploads the metadata tree and every package blob, and
+/// returns the checksums of the repo entrypoint file (`repodata/repomd.xml`
+/// for yum, `dists/<distribution>/InRelease` for deb). The generated BUCK
+/// file carries only those checksums: buck2 pins the entrypoint with them
+/// and everything downstream is pinned by the checksums inside it. No
+/// index.json is computed, saved, or read anywhere in this flow.
 struct SnapshotOneRequest<'a> {
     metadata_tree: PathBuf,
     packages_indexes: Vec<PathBuf>,
@@ -483,6 +484,12 @@ struct SnapshotOneRequest<'a> {
     /// once), used to substitute `{arch}` in storage patterns.
     arch: Option<String>,
     members_allowlist: Option<PathBuf>,
+    /// Relpath (within the snapshot tree) of the repo entrypoint file
+    /// whose checksums anchor the generated target: `repodata/repomd.xml`
+    /// for yum, `dists/<distribution>/InRelease` for deb. The generated
+    /// BUCK pins this file and nothing else; no index.json checksums are
+    /// emitted any more.
+    entrypoint_relpath: String,
 }
 
 async fn snapshot_one(
@@ -518,16 +525,14 @@ async fn snapshot_one(
         );
     }
 
-    let mut blob_status = super::blob_status::check_blob_status(&*storage, all_entries.clone())
+    let blob_status = super::blob_status::check_blob_status(&*storage, all_entries.clone())
         .await
         .context("blob status check failed")?;
 
-    // Move the full-checksum map out for index building before handing the rest
-    // of blob_status (missing + expiring_soon) to snapshot_packages, which never
-    // reads full_checksums.
-    let blob_status_full = std::mem::take(&mut blob_status.full_checksums);
-
-    let packages_out = super::packages::snapshot_packages(
+    // Upload any missing package blobs. The result (per-file checksums of
+    // what was uploaded) used to feed the snapshot index.json; with the
+    // entrypoint-anchored flow nothing consumes it, so it is discarded.
+    let _packages_out = super::packages::snapshot_packages(
         storage.clone(),
         blob_status,
         &all_entries,
@@ -537,112 +542,32 @@ async fn snapshot_one(
     .await
     .context("packages snapshot failed")?;
 
-    // Build a combined index of every file in the snapshot, mapping relpath
-    // → checksums. For metadata we already have full checksums from the store
-    // operation. For packages we reuse full checksums fetched during the blob
-    // status check (flat properties) and from the packages that were newly
-    // uploaded, avoiding a separate get_file_checksums RPC per file.
-    let mut index: BTreeMap<String, Checksums> = BTreeMap::new();
-
-    for (relpath, url) in &metadata_out.files {
-        let cs = metadata_out.checksums.get(url).with_context(|| {
+    // The generated target pins only the entrypoint file (repomd.xml /
+    // InRelease); everything downstream of it is pinned by the checksums
+    // inside that file, so these are the only checksums we hand back.
+    // Entrypoint checksums come straight from the metadata upload, whose
+    // tree is required to contain the entrypoint.
+    let entrypoint_url = metadata_out
+        .files
+        .get(&req.entrypoint_relpath)
+        .with_context(|| {
             format!(
-                "metadata file '{}' (url {}) missing checksums in output – metadata upload incomplete",
-                relpath, url
+                "entrypoint '{}' not found in snapshot tree for {}",
+                req.entrypoint_relpath, req.tree_prefix
             )
         })?;
-        index.insert(relpath.clone(), cs.clone());
-    }
+    let entrypoint_checksums = metadata_out
+        .checksums
+        .get(entrypoint_url)
+        .with_context(|| {
+            format!(
+                "entrypoint '{}' (url {}) missing checksums in output – metadata upload incomplete",
+                req.entrypoint_relpath, entrypoint_url
+            )
+        })?
+        .clone();
 
-    // Assemble package checksums from cached data.
-    let mut packages_full_map: BTreeMap<String, Checksums> = BTreeMap::new();
-
-    // Existing blobs: full checksums were fetched during blob status check.
-    for (filename, full) in &blob_status_full {
-        packages_full_map.insert(filename.clone(), full.clone());
-    }
-
-    // Newly uploaded blobs: full checksums returned from store_flat.
-    for (filename, url) in &packages_out.files {
-        if let Some(full) = packages_out.checksums.get(url) {
-            packages_full_map.insert(filename.clone(), full.clone());
-        }
-    }
-
-    // Fallback for any entries not covered by cached data (e.g. race where
-    // a missing blob was found to exist during upload). This path ensures
-    // completeness and is expected to be rare.
-    let mut fallback_entries = Vec::new();
-    for entry in &all_entries {
-        if !packages_full_map.contains_key(&entry.filename) {
-            fallback_entries.push(entry.clone());
-        }
-    }
-
-    if !fallback_entries.is_empty() {
-        info!(
-            count = fallback_entries.len(),
-            "fetching full checksums for {} fallback entries",
-            fallback_entries.len()
-        );
-        let checksum_pb = progress::bar(
-            fallback_entries.len(),
-            "Fetching fallback package checksums",
-        );
-        // Retry each fetch with exponential backoff, at lower concurrency.
-        let fallback_checksums = futures::stream::iter(fallback_entries.into_iter().map(|entry| {
-            let relpath = entry.filename.clone();
-            let storage = storage.clone();
-            let pb = checksum_pb.clone();
-            async move {
-                let full = backoff::future::retry(super::storage::retry_policy(), || async {
-                    storage
-                        .get_file_checksums(&relpath)
-                        .await
-                        .map_err(backoff::Error::transient)
-                })
-                .await
-                .with_context(|| format!("failed to get checksums for {}", relpath))?;
-                pb.inc(1);
-                Ok::<_, anyhow::Error>((relpath, full))
-            }
-        }))
-        .buffer_unordered(50)
-        .collect::<Vec<Result<_, _>>>()
-        .await
-        .into_iter()
-        .collect::<Result<Vec<_>, _>>()
-        .context("failed to fetch fallback package checksums")?;
-        checksum_pb.finish_with_message("Fetched fallback checksums");
-
-        for (relpath, cs) in fallback_checksums {
-            packages_full_map.insert(relpath, cs);
-        }
-    }
-
-    for (relpath, cs) in packages_full_map {
-        index.insert(relpath, cs);
-    }
-
-    // Serialize index to a temp file and store it at index.json.
-    let index_pb = progress::spinner("Writing index.json");
-    let tmp = tokio::task::spawn_blocking(move || -> Result<tempfile::NamedTempFile> {
-        let mut tmp =
-            tempfile::NamedTempFile::new().context("failed to create temp file for index")?;
-        serde_json::to_writer(&mut tmp, &index).context("failed to write index JSON")?;
-        tmp.flush().context("failed to flush index JSON")?;
-        Ok(tmp)
-    })
-    .await
-    .context("spawn_blocking failed")??;
-
-    let stored = storage
-        .store(tmp.path(), "index.json")
-        .await
-        .context("failed to store index.json")?;
-    index_pb.finish_with_message("Wrote index.json");
-
-    Ok(stored.checksums)
+    Ok(entrypoint_checksums)
 }
 
 async fn snapshot_yum_arch(
@@ -655,7 +580,7 @@ async fn snapshot_yum_arch(
     let tree_prefix = format!("{}/{}", target.tree_prefix, arch.arch);
     let metadata_tree = project_root.join(&arch.metadata_tree);
 
-    let index_checksums = snapshot_one(
+    let repomd_checksums = snapshot_one(
         SnapshotOneRequest {
             metadata_tree,
             packages_indexes: arch.packages_indexes.clone(),
@@ -665,6 +590,7 @@ async fn snapshot_yum_arch(
             concurrency,
             arch: Some(arch.arch.clone()),
             members_allowlist: None,
+            entrypoint_relpath: "repodata/repomd.xml".to_owned(),
         },
         project_root,
         fb,
@@ -674,7 +600,7 @@ async fn snapshot_yum_arch(
     Ok(ArchResult {
         arch: arch.arch.clone(),
         arch_modifier: arch.arch_modifier.clone(),
-        index_checksums,
+        repomd_checksums,
     })
 }
 
@@ -697,7 +623,11 @@ async fn snapshot_deb_target(
         .context("deb target missing packages_baseurl")?
         .to_owned();
 
-    let index_checksums = snapshot_one(
+    let distribution = target
+        .distribution
+        .as_deref()
+        .context("deb target missing distribution")?;
+    let inrelease_checksums = snapshot_one(
         SnapshotOneRequest {
             metadata_tree,
             packages_indexes: target.packages_indexes.clone(),
@@ -707,13 +637,16 @@ async fn snapshot_deb_target(
             concurrency,
             arch: None,
             members_allowlist: target.members_allowlist.clone(),
+            entrypoint_relpath: format!("dists/{distribution}/InRelease"),
         },
         project_root,
         fb,
     )
     .await?;
 
-    Ok(DebResult { index_checksums })
+    Ok(DebResult {
+        inrelease_checksums,
+    })
 }
 
 async fn read_all_entries(project_root: &Path, paths: &[PathBuf]) -> Result<Vec<Entry>> {
@@ -811,23 +744,30 @@ fn common_parts(
     Ok((storage_map, package_aliases_subtargets, snapshot_source))
 }
 
-/// Load the checksum JSON produced for a metadata tree by
-/// `snapshot.bxl`.
-fn load_checksums(path: &Path) -> Result<JsonFile<BTreeMap<String, Checksums>>> {
-    let path = path
-        .to_str()
-        .with_context(|| format!("non-utf8 checksum path {}", path.display()))?;
-    JsonFile::from_str(path).with_context(|| format!("failed to load checksums from {path}"))
-}
-
-/// Whether two metadata checksum files are identical. Any error is
-/// treated as changed, so missing data can never cause a wrong skip.
-fn metadata_checksums_equal(new: &Path, previous: &Path) -> bool {
-    match (load_checksums(new), load_checksums(previous)) {
-        // An empty checksum set is no evidence of equality.
-        (Ok(new), Ok(previous)) => !new.is_empty() && new == previous,
-        (Err(e), _) | (_, Err(e)) => {
-            warn!("failed to compare metadata checksums, snapshotting normally: {e:#}");
+/// Whether the entrypoint file inside a freshly built metadata tree
+/// still hashes to the checksums the previous snapshot was pinned
+/// with. This is the whole unchanged check: the entrypoint
+/// (repomd.xml / InRelease) recursively pins everything downstream
+/// of it, so equality means nothing in the repo could have changed.
+/// Any error is treated as changed, so missing data can never cause
+/// a wrong skip.
+fn entrypoint_matches(tree: &Path, relpath: &str, previous: &Checksums) -> bool {
+    // An empty checksum set is no evidence of equality.
+    if previous.sha256.is_none() && previous.sha1.is_none() {
+        return false;
+    }
+    let path = tree.join(relpath);
+    let Ok(file) = std::fs::File::open(&path) else {
+        warn!(
+            path = %path.display(),
+            "entrypoint missing from metadata tree, snapshotting normally"
+        );
+        return false;
+    };
+    match Checksums::from_reader(file) {
+        Ok(new) => new == *previous,
+        Err(e) => {
+            warn!("failed to hash entrypoint, snapshotting normally: {e:#}");
             false
         }
     }
@@ -844,25 +784,30 @@ fn unchanged_targets(config: &SnapshotConfig, project_root: &Path) -> BTreeSet<S
             // The allowlist can change without the metadata changing
             RepoKind::Deb if target.members_allowlist.is_some() => false,
             RepoKind::Deb => match (
-                &target.metadata_checksums,
-                &target.previous_metadata_checksums,
+                &target.metadata_tree,
+                &target.distribution,
+                &target.previous_inrelease_checksums,
             ) {
-                (Some(new), Some(previous)) => {
-                    metadata_checksums_equal(&project_root.join(new), &project_root.join(previous))
-                }
+                (Some(tree), Some(distribution), Some(previous)) => entrypoint_matches(
+                    &project_root.join(tree),
+                    &format!("dists/{distribution}/InRelease"),
+                    previous,
+                ),
                 _ => false,
             },
             RepoKind::Yum => {
                 !target.arches.is_empty()
-                    && target.arches.iter().all(|arch| {
-                        match (&arch.metadata_checksums, &arch.previous_metadata_checksums) {
-                            (Some(new), Some(previous)) => metadata_checksums_equal(
-                                &project_root.join(new),
-                                &project_root.join(previous),
+                    && target
+                        .arches
+                        .iter()
+                        .all(|arch| match &arch.previous_repomd_checksums {
+                            Some(previous) => entrypoint_matches(
+                                &project_root.join(&arch.metadata_tree),
+                                "repodata/repomd.xml",
+                                previous,
                             ),
                             _ => false,
-                        }
-                    })
+                        })
             }
         })
         .collect();
@@ -906,11 +851,11 @@ fn generate_yum_target(
             (
                 r.arch.as_str(),
                 r.arch_modifier.as_str(),
-                &r.index_checksums,
+                &r.repomd_checksums,
             )
         })
         .collect();
-    let index_checksums = make_repomd_checksums(&entries)?;
+    let repomd_checksums = make_repomd_checksums(&entries)?;
 
     let (storage_map, package_aliases_subtargets, snapshot_source) = common_parts(target)?;
 
@@ -920,7 +865,7 @@ fn generate_yum_target(
         baseurl,
         members,
         package_aliases_subtargets,
-        index_checksums,
+        repomd_checksums,
         snapshot_source,
         snapshot_storage: storage_map,
         visibility: vec!["PUBLIC".to_owned()],
@@ -957,7 +902,7 @@ fn generate_deb_target(
         archive_url,
         components: target.components.clone(),
         distribution,
-        index_checksums: result.index_checksums.clone(),
+        inrelease_checksums: result.inrelease_checksums.clone(),
         members,
         package_aliases_subtargets,
         snapshot_source,
@@ -1006,6 +951,7 @@ printf '%s/config.json\n' "$PWD"
             snapshot_root: "root//apt/snapshot",
             targets: &targets,
             timestamp,
+            rewrite_unchanged: true,
         })
         .await?;
 
@@ -1029,34 +975,48 @@ printf '%s/config.json\n' "$PWD"
                 "root//apt:noble",
                 "--target",
                 "root//apt:pgdg",
+                "--rewrite-unchanged=true",
             ],
         );
         Ok(())
     }
 
     #[test]
-    fn metadata_checksums_equal_compares_json_files() {
+    fn entrypoint_matches_compares_entrypoint_file() {
         let dir =
-            std::env::temp_dir().join(format!("snapshot-checksums-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("create test dir");
-        let first = dir.join("first.json");
-        let second = dir.join("second.json");
-        let different = dir.join("different.json");
-        let checksums_json = format!("{{\"a.txt\":{{\"sha256\":\"{}\"}}}}", "0".repeat(64));
-        std::fs::write(&first, &checksums_json).expect("write first checksums");
-        std::fs::write(&second, &checksums_json).expect("write second checksums");
-        std::fs::write(
-            &different,
-            format!("{{\"a.txt\":{{\"sha256\":\"{}\"}}}}", "1".repeat(64)),
-        )
-        .expect("write different checksums");
+            std::env::temp_dir().join(format!("snapshot-entrypoint-test-{}", std::process::id()));
+        let tree = dir.join("tree/repodata");
+        std::fs::create_dir_all(&tree).expect("create test tree");
+        std::fs::write(tree.join("repomd.xml"), b"entrypoint-bytes").expect("write entrypoint");
+        let previous = snapshot_common::Checksums::from_reader(&b"entrypoint-bytes"[..])
+            .expect("hash entrypoint bytes");
+        let different =
+            snapshot_common::Checksums::from_reader(&b"other-bytes"[..]).expect("hash other bytes");
 
-        assert!(metadata_checksums_equal(&first, &second));
-        assert!(!metadata_checksums_equal(&first, &different));
-        std::fs::write(&first, "{}").expect("write empty checksums");
-        std::fs::write(&second, "{}").expect("write empty checksums");
-        assert!(!metadata_checksums_equal(&first, &second));
-        assert!(!metadata_checksums_equal(&first, &dir.join("missing.json")));
+        assert!(entrypoint_matches(
+            &dir.join("tree"),
+            "repodata/repomd.xml",
+            &previous
+        ));
+        assert!(!entrypoint_matches(
+            &dir.join("tree"),
+            "repodata/repomd.xml",
+            &different
+        ));
+        assert!(!entrypoint_matches(
+            &dir.join("tree"),
+            "repodata/missing.xml",
+            &previous
+        ));
+        assert!(!entrypoint_matches(
+            &dir.join("tree"),
+            "repodata/repomd.xml",
+            &snapshot_common::Checksums {
+                sha1: None,
+                sha256: None,
+                sha512: None,
+            },
+        ));
         std::fs::remove_dir_all(&dir).ok();
     }
 }

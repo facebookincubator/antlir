@@ -10,7 +10,6 @@ use clap::Parser;
 use clap::Subcommand;
 
 mod deb;
-mod yum;
 
 #[derive(Debug, Parser)]
 pub(crate) struct Generate {
@@ -22,15 +21,12 @@ pub(crate) struct Generate {
 enum Sub {
     /// Generate metadata for deb repos
     Deb(deb::Generate),
-    /// Generate metadata for yum repos
-    Yum(yum::Generate),
 }
 
 impl Generate {
     pub(crate) fn run(self) -> Result<()> {
         match self.sub {
             Sub::Deb(sub) => sub.run(),
-            Sub::Yum(sub) => sub.run(),
         }
     }
 }

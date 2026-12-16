@@ -19,8 +19,15 @@ use snapshot_common::Package;
 
 #[derive(Parser, Debug)]
 pub(crate) struct ParsePackages {
-    /// Path to Packages index file (uncompressed)
-    packages: PathBuf,
+    /// Repodata directory (the `dists/<distribution>/` subtree): the
+    /// Packages index for this component/arch is the single
+    /// `Packages*` file under `<component>/binary-<arch>/`, in
+    /// whatever compression the archive published.
+    repodata_dir: PathBuf,
+    /// Component to parse indexes for (e.g. main)
+    component: String,
+    /// Architecture to parse indexes for (e.g. amd64)
+    arch: String,
     /// Output path (or - for stdout)
     out: PathBuf,
 }
@@ -124,9 +131,15 @@ fn parse<R: BufRead>(reader: R) -> Result<Vec<Package>> {
 impl ParsePackages {
     #[tracing::instrument(ret, err)]
     pub(crate) fn run(&self) -> Result<()> {
-        let infile = BufReader::new(stdio_path::open(&self.packages)?);
-        let out =
-            parse(infile).with_context(|| format!("while parsing {}", self.packages.display()))?;
+        let packages = crate::parse::find_index(
+            &self
+                .repodata_dir
+                .join(&self.component)
+                .join(format!("binary-{}", self.arch)),
+            "Packages",
+        )?;
+        let infile = crate::parse::maybe_decompress(BufReader::new(stdio_path::open(&packages)?))?;
+        let out = parse(infile).with_context(|| format!("while parsing {}", packages.display()))?;
 
         let mut outfile = BufWriter::new(stdio_path::create(&self.out)?);
         serde_json::to_writer_pretty(&mut outfile, &out)?;

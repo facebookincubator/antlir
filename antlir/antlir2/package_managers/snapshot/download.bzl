@@ -5,7 +5,6 @@
 
 load("//antlir/antlir2/package_managers/snapshot:snapshot_urls.bzl", "resolve_snapshot_url")
 load("//antlir/bzl:internal_external.bzl", "internal_external")
-load(":content_based_path.bzl", "should_use_content_based_path")
 
 def download(
     *,
@@ -20,6 +19,8 @@ def download(
     allow_nondeterministic_downloads: bool = False,
     cache_buster: str = "",
     decompress: bool = True,
+    published_out: OutputArtifact | None = None,
+    filetype: str | None = None,
 ) -> Artifact:
     # Resolve non-http URLs (e.g. `mf://`) to http(s) here: every fetch
     # below, including the standalone `download` binary, only speaks http.
@@ -28,11 +29,18 @@ def download(
     if not allow_nondeterministic_downloads and not checksums:
         fail("when allow_nondeterministic_downloads=False, at least one checksum must be provided")
 
-    filetype = url.rsplit(".", 1)[-1]
+    # Compression of the published bytes: the caller's signed-index
+    # value when it knows it, else guessed from the URL path (query
+    # strings, e.g. Manifold's, must not leak into the extension).
+    if filetype == None:
+        filetype = url.split("?", 1)[0].rsplit(".", 1)[-1]
     if not decompress or filetype not in ("xz", "gz", "zst"):
         filetype = None
 
-    has_content_based_path = should_use_content_based_path(actions, checksums) if checksums else allow_nondeterministic_downloads
+    # Content-based paths need a sha1, which upstream repodata almost
+    # never publishes (sha256/sha512 only), so declaring them is wrong.
+    # Keep every download on a regular path for now.
+    has_content_based_path = False
 
     if not out:
         out = actions.declare_output(
@@ -40,7 +48,14 @@ def download(
             has_content_based_path = has_content_based_path,
         )
 
-    if filetype:
+    # With `published_out`, the caller owns the raw download target (the bytes
+    # exactly as published, still compressed) so it can snapshot them
+    # without a second declared copy; `out` is then derived from it by
+    # the decompress/copy below. Without it the raw file stays an
+    # internal intermediate of the decompress.
+    if published_out != None:
+        dl_target = published_out
+    elif filetype:
         dl_target = actions.declare_output(
             out.short_path + "." + filetype,
             has_content_based_path = has_content_based_path,
@@ -75,7 +90,7 @@ def download(
                     url,
                     cmd_args(dl_output, format = "--out={}"),
                     cmd_args(checksums["sha512"], format = "--sha512={}"),
-                    cmd_args(size_bytes, format = "--size={}") if size_bytes != None else cmd_args(),
+                    cmd_args(str(size_bytes), format = "--size={}") if size_bytes != None else cmd_args(),
                 ),
                 env = internal_external(
                     fb = {
@@ -149,12 +164,19 @@ def download(
             cmd_args(
                 metadata_run_info,
                 "decompress",
-                dl_target,
+                dl_target.as_input() if isinstance(dl_target, OutputArtifact) else dl_target,
                 out if isinstance(out, OutputArtifact) else out.as_output(),
                 cmd_args(filetype, format = "--format={}"),
             ),
             category = "decompress",
             identifier = out.short_path,
+        )
+    elif published_out != None:
+        # Uncompressed download into `published_out`: `out` is the same bytes,
+        # materialized as a copy so both artifacts exist independently.
+        actions.copy_file(
+            out if isinstance(out, OutputArtifact) else out.as_output(),
+            dl_target.as_input() if isinstance(dl_target, OutputArtifact) else dl_target,
         )
 
     if isinstance(out, OutputArtifact):

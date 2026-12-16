@@ -107,6 +107,15 @@ struct Out {
     primary: BlobDl,
     filelists: BlobDl,
     other: BlobDl,
+    /// Every remaining downloadable `<data>` blob (comps,
+    /// updateinfo, ...). The repodata directory is downloaded whole,
+    /// so consumers such as dnf that fetch whatever `repomd.xml`
+    /// lists find all of it. Solv-cache entries (`solv`,
+    /// `filenames_solvx`) are excluded: they are dnf-generated cache
+    /// files whose published checksums are placeholders, and the
+    /// build regenerates them with makecache.
+    #[serde(default)]
+    extra: Vec<BlobDl>,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -116,31 +125,58 @@ struct BlobDl {
     filetype: String,
 }
 
-fn get_blob_dl(repomd: &Repomd, typ: &str) -> Result<BlobDl> {
-    let d = repomd
-        .data
-        .iter()
-        .find(|d| d.typ == typ)
-        .with_context(|| format!("no data of type '{typ}'"))?;
+fn blob_dl(data: &RepomdData) -> Result<BlobDl> {
+    // The suffix of the file name, if it has one: solv-cache entries
+    // are published extensionless (e.g. `<hash>-solv`), and nothing
+    // about the blob depends on its name having a suffix.
+    let basename = data
+        .location
+        .href
+        .rsplit('/')
+        .next()
+        .unwrap_or(&data.location.href);
+    let filetype = basename
+        .rsplit_once('.')
+        .map(|(_, suffix)| suffix.to_owned())
+        .unwrap_or_default();
     Ok(BlobDl {
-        href: d.location.href.to_owned(),
-        checksums: d.merged_checksums()?,
-        filetype: d
-            .location
-            .href
-            .rsplit_once(".")
-            .context("location had no filetype suffix")?
-            .1
-            .to_owned(),
+        href: data.location.href.to_owned(),
+        checksums: data.merged_checksums()?,
+        filetype,
     })
 }
 
 fn parse<R: BufRead>(reader: R) -> Result<Out> {
     let repomd: Repomd = quick_xml::de::from_reader(reader).context("while reading xml")?;
+
+    // Index every blob by its data type (first entry wins, as a
+    // repomd should never repeat a type), then pull the known blobs
+    // out of the map; whatever remains is downloaded as `extra`.
+    let mut blobs = std::collections::BTreeMap::new();
+    for data in &repomd.data {
+        if !blobs.contains_key(&data.typ) {
+            blobs.insert(data.typ.clone(), blob_dl(data)?);
+        }
+    }
+    let primary = blobs
+        .remove("primary")
+        .context("no data of type 'primary'")?;
+    let filelists = blobs
+        .remove("filelists")
+        .context("no data of type 'filelists'")?;
+    let other = blobs.remove("other").context("no data of type 'other'")?;
+
+    // Solv-cache entries are dnf-generated cache files whose
+    // published checksums are placeholders; the build regenerates
+    // them with makecache, so they are not downloadable blobs.
+    blobs.remove("solv");
+    blobs.remove("filenames_solvx");
+
     Ok(Out {
-        primary: get_blob_dl(&repomd, "primary")?,
-        filelists: get_blob_dl(&repomd, "filelists")?,
-        other: get_blob_dl(&repomd, "other")?,
+        primary,
+        filelists,
+        other,
+        extra: blobs.into_values().collect(),
     })
 }
 
@@ -191,9 +227,84 @@ mod tests {
                     )),
                     filetype: "gz".into(),
                 },
+                extra: vec![
+                    BlobDl {
+                        href: "repodata/5a02a98e0c482ea43fcf9160a247dfe06f6fb450bf2d42a811ac9a0244ddf939-filelists.sqlite.xz".into(),
+                        checksums: Checksums::new_sha256(hex!(
+                            "5a02a98e0c482ea43fcf9160a247dfe06f6fb450bf2d42a811ac9a0244ddf939"
+                        )),
+                        filetype: "xz".into(),
+                    },
+                    BlobDl {
+                        href: "repodata/ee41540e54efdb992b0d2fe56f16df2d84c804295d414f65aae6d1d91a339ee3-comps-BaseOS.x86_64.xml".into(),
+                        checksums: Checksums::new_sha256(hex!(
+                            "ee41540e54efdb992b0d2fe56f16df2d84c804295d414f65aae6d1d91a339ee3"
+                        )),
+                        filetype: "xml".into(),
+                    },
+                    BlobDl {
+                        href: "repodata/1c134685819df0907fb328edad9528293196943b7494a017a6b7e89d6da878b4-comps-BaseOS.x86_64.xml.xz".into(),
+                        checksums: Checksums::new_sha256(hex!(
+                            "1c134685819df0907fb328edad9528293196943b7494a017a6b7e89d6da878b4"
+                        )),
+                        filetype: "xz".into(),
+                    },
+                    BlobDl {
+                        href: "repodata/25510b4e02a275b9842b0af99354612ac6243e21f122c57e3a6dcbd9d1efa19f-other.sqlite.xz".into(),
+                        checksums: Checksums::new_sha256(hex!(
+                            "25510b4e02a275b9842b0af99354612ac6243e21f122c57e3a6dcbd9d1efa19f"
+                        )),
+                        filetype: "xz".into(),
+                    },
+                    BlobDl {
+                        href: "repodata/40d4bfa75cf8c1c3bf554f0171ede515a1040191a0db7bc07fb457b5ff72e3fe-primary.sqlite.xz".into(),
+                        checksums: Checksums::new_sha256(hex!(
+                            "40d4bfa75cf8c1c3bf554f0171ede515a1040191a0db7bc07fb457b5ff72e3fe"
+                        )),
+                        filetype: "xz".into(),
+                    },
+                ],
             },
             parse(Cursor::new(include_str!("../../../../testdata/yum/repomd.xml")))
                 .expect("failed to parse test repomd.xml")
         );
+    }
+
+    #[test]
+    fn test_parse_extensionless_href() {
+        // dnf-solv-cache repos publish extensionless `<hash>-solv`
+        // entries alongside the usual compressed indexes.
+        let sha = "a".repeat(64);
+        let xml = format!(
+            r#"<repomd xmlns="http://linux.duke.edu/metadata/repo">
+  <data type="primary">
+    <checksum type="sha256">{sha}</checksum>
+    <location href="repodata/{sha}-primary.xml.gz"/>
+  </data>
+  <data type="filelists">
+    <checksum type="sha256">{sha}</checksum>
+    <location href="repodata/{sha}-filelists.xml.gz"/>
+  </data>
+  <data type="other">
+    <checksum type="sha256">{sha}</checksum>
+    <location href="repodata/{sha}-other.xml.gz"/>
+  </data>
+  <data type="solv">
+    <checksum type="sha256">{sha}</checksum>
+    <location href="repodata/69f5c898ede324abe9a13e53f19448fa5c5c111ae8bfbc3ead4100f6742b60df-solv"/>
+  </data>
+  <data type="prestodelta">
+    <checksum type="sha256">{sha}</checksum>
+    <location href="repodata/deltas"/>
+  </data>
+</repomd>"#
+        );
+        let out = parse(Cursor::new(xml)).expect("failed to parse extensionless href");
+        // The extensionless solv entry parses without error but is
+        // not a downloadable blob; the other extensionless entry is
+        // kept with an empty filetype.
+        assert_eq!(out.extra.len(), 1);
+        assert_eq!(out.extra[0].href, "repodata/deltas");
+        assert_eq!(out.extra[0].filetype, "");
     }
 }

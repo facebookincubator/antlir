@@ -5,17 +5,13 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-use std::collections::BTreeMap;
 use std::collections::VecDeque;
-use std::fs::File;
 use std::path::Path;
 use std::path::PathBuf;
 
 use anyhow::Context;
 use anyhow::Result;
 use cap_std::fs::Dir;
-
-use crate::Checksums;
 
 /// Walk a directory tree without following symlinks, returning
 /// `(full_path, relpath_key)` for every regular file.
@@ -70,20 +66,6 @@ pub fn directory_files(tree: &Path) -> Result<Vec<(PathBuf, String)>> {
     Ok(entries)
 }
 
-/// Compute checksums for every regular file below a directory.
-pub fn directory_checksums(tree: &Path) -> Result<BTreeMap<String, Checksums>> {
-    directory_files(tree)?
-        .into_iter()
-        .map(|(path, key)| {
-            let file =
-                File::open(&path).with_context(|| format!("failed to open {}", path.display()))?;
-            let checksums = Checksums::from_reader(file)
-                .with_context(|| format!("failed to checksum {}", path.display()))?;
-            Ok((key, checksums))
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -91,7 +73,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn directory_checksums_are_recursive() {
+    fn directory_files_are_recursive() {
         let tree = std::env::temp_dir().join(format!(
             "snapshot-common-directory-test-{}",
             std::process::id()
@@ -101,24 +83,21 @@ mod tests {
         fs::write(tree.join("top.txt"), b"top").expect("write top-level file");
         fs::write(nested.join("leaf.txt"), b"Hello world\n").expect("write nested file");
 
-        let checksums = directory_checksums(&tree).expect("checksum directory");
+        let files = directory_files(&tree).expect("list directory");
         fs::remove_dir_all(&tree).ok();
 
-        assert_eq!(checksums.len(), 2);
-        assert_eq!(
-            checksums["nested/deeper/leaf.txt"].sha256_hex().as_deref(),
-            Some("1894a19c85ba153acbf743ac4e43fc004c891604b26f8c69e1e83ea2afc7c48f")
-        );
-        assert!(checksums.contains_key("top.txt"));
+        let keys: Vec<&str> = files.iter().map(|(_, key)| key.as_str()).collect();
+        assert_eq!(keys.len(), 2);
+        assert!(keys.contains(&"nested/deeper/leaf.txt"));
+        assert!(keys.contains(&"top.txt"));
     }
 
     #[test]
-    fn directory_checksums_fail_on_missing_directory() {
+    fn directory_files_fail_on_missing_directory() {
         let missing = std::env::temp_dir().join(format!(
             "snapshot-common-directory-missing-{}",
             std::process::id()
         ));
-        assert!(directory_checksums(&missing).is_err());
         assert!(directory_files(&missing).is_err());
     }
 }

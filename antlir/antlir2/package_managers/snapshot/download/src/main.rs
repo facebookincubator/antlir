@@ -19,9 +19,10 @@
 //! `actions.download_file`; this binary is only for the sha512-only case.
 //!
 //! Remove this binary (and the sha512-only branch that calls it in
-//! `download.bzl`) when D136802098 lands: that diff teaches
-//! `download_file` to verify sha512, after which every caller here can
-//! go back to plain `actions.download_file`.
+//! `download.bzl` and `download_packages_subtargets.bzl`) when
+//! D136802098 lands: that diff teaches `download_file` to verify
+//! sha512, after which every caller here can go back to plain
+//! `actions.download_file`.
 
 use std::path::PathBuf;
 use std::process::ExitCode;

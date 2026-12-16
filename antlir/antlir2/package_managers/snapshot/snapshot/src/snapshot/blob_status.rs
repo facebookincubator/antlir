@@ -54,13 +54,13 @@ pub(crate) struct BlobStatusOutput {
     /// Blobs that exist but will expire within the threshold and need TTL extension.
     pub(crate) expiring_soon: Vec<Entry>,
     /// Blobs that exist with fresh TTL. Emitted for observability in the
-    /// serialized status output; the in-process pipeline does not consume it
-    /// (index building reads `full_checksums` instead).
+    /// serialized status output; the in-process pipeline does not consume it.
     #[serde(default)]
     pub(crate) fresh: Vec<Entry>,
     /// Full checksums (sha1+sha256) fetched from flat object properties during
-    /// the status check. Mapping from filename to full checksums. This avoids
-    /// a separate `get_file_checksums` RPC per file in the index phase.
+    /// the status check. Mapping from filename to full checksums. Kept in
+    /// the serialized status output for observability; the snapshot
+    /// pipeline no longer consumes it (it used to feed index.json).
     #[serde(default)]
     pub(crate) full_checksums: BTreeMap<String, Checksums>,
 }

@@ -12,6 +12,5 @@ mod package;
 pub use checksums::ChecksumHasher;
 pub use checksums::ChecksumVerificationError;
 pub use checksums::Checksums;
-pub use directory::directory_checksums;
 pub use directory::directory_files;
 pub use package::Package;

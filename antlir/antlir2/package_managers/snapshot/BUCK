@@ -71,12 +71,18 @@ rust_binary(
     ],
 )
 
+# TEMPORARY: always build `metadata` from source, even in fb where the
+# MSDK prebuilt is the default. The prebuilt lags the sources (it cannot
+# parse the compressed index files the bzl now feeds it), and `metadata`
+# has no fb-only deps, so compiling it during image builds is cheap
+# next to the Rust antlir2 already builds. Flip the fb branch back to
+# the MSDK download when build performance becomes a concern.
 alias(
     name = "metadata",
     actual = select({
         ":build-mode[from-source]": ":metadata.real",
         ":build-mode[msdk]": internal_external(
-            fb = "//antlir/antlir2/package_managers/snapshot/facebook:msdk[metadata/metadata]",
+            fb = ":metadata.real",
             oss = ":metadata.real",
         ),
     }),
@@ -86,10 +92,10 @@ alias(
 # TEMPORARY: standalone downloader for sha512-only snapshot downloads.
 # Buck2's `download_file` cannot verify sha512 yet; D136802098 adds that
 # support. When it lands, delete this binary and its `download/src/`
-# sources, and switch the sha512-only branch in `download.bzl`,
-# `download_from_index.bzl` and `download_packages_subtargets.bzl` back
-# to `actions.download_file`. Only http(s) URLs reach it: `download.bzl`
-# resolves `mf://` URLs to http first (see `snapshot_urls.bzl`).
+# sources, and switch the sha512-only branch in `download.bzl` and
+# `download_packages_subtargets.bzl` back to `actions.download_file`.
+# Only http(s) URLs reach it: `download.bzl` resolves `mf://` URLs to
+# http first (see `snapshot_urls.bzl`).
 rust_binary(
     name = "download.real",
     srcs = glob(["download/src/**/*.rs"]),

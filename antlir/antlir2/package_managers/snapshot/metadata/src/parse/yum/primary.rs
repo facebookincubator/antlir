@@ -26,11 +26,27 @@ use super::checksums_from_xml;
 
 #[derive(Parser, Debug)]
 pub(crate) struct ParsePrimary {
-    /// Path to primary.xml
-    #[clap(long)]
-    primary_xml: PathBuf,
+    /// Repodata directory (the repo's `repodata/` subtree, holding
+    /// `repomd.xml` and the blobs it names): the primary index is
+    /// located through that `repomd.xml`, in whatever compression
+    /// the repo published.
+    repodata_dir: PathBuf,
     #[clap(long)]
     basic_out: PathBuf,
+}
+
+/// Minimal `repomd.xml` shape for locating the primary index.
+#[derive(Debug, Deserialize)]
+struct Repomd {
+    #[serde(default)]
+    data: Vec<RepomdData>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RepomdData {
+    #[serde(rename = "@type")]
+    ty: String,
+    location: Location,
 }
 
 #[derive(Debug, Deserialize)]
@@ -102,10 +118,28 @@ fn parse<R: BufRead>(reader: R) -> Result<Vec<XmlPackage>> {
 impl ParsePrimary {
     #[tracing::instrument(ret, err)]
     pub(crate) fn run(&self) -> Result<()> {
-        let infile = BufReader::new(stdio_path::open(&self.primary_xml)?);
+        let repomd_path = self.repodata_dir.join("repomd.xml");
+        let repomd: Repomd = quick_xml::de::from_reader(BufReader::new(
+            crate::parse::maybe_decompress(BufReader::new(stdio_path::open(&repomd_path)?))?,
+        ))
+        .with_context(|| format!("while parsing {}", repomd_path.display()))?;
+        let primary_href = repomd
+            .data
+            .iter()
+            .find(|d| d.ty == "primary")
+            .map(|d| d.location.href.clone())
+            .context("no primary index in repomd.xml")?;
+        // repomd hrefs are repo-root relative (`repodata/<blob>`),
+        // while this directory is the `repodata/` subtree itself.
+        let primary_name = std::path::Path::new(&primary_href)
+            .file_name()
+            .context("primary href had no file name")?;
+        let primary_path = self.repodata_dir.join(primary_name);
+        let infile =
+            crate::parse::maybe_decompress(BufReader::new(stdio_path::open(&primary_path)?))?;
 
-        let packages = parse(infile)
-            .with_context(|| format!("while parsing {}", self.primary_xml.display()))?;
+        let packages =
+            parse(infile).with_context(|| format!("while parsing {}", primary_path.display()))?;
 
         let basic: Vec<Package> = packages.into_iter().map(Package::from).collect();
 

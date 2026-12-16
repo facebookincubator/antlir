@@ -18,7 +18,6 @@ def _pkg_size_bytes(pkg: dict[str, typing.Any]) -> int | None:
 def _download_packages_subtargets_impl(
     actions: AnalysisActions,
     packages_jsons: dict[str, ArtifactValue],
-    index_json: ArtifactValue | None,
     baseurl: str,
     packages: dict[str, typing.Any],
     metadata_run_info: RunInfo,
@@ -28,45 +27,24 @@ def _download_packages_subtargets_impl(
     for _key, packages_json in packages_jsons.items():
         all_packages.extend(packages_json.read_json())
 
-    index = None
-    if index_json != None:
-        index = index_json.read_json()
-
     for name, out in packages.items():
         matches = [p for p in all_packages if p["package"] == name]
         if len(matches) != 1:
             fail("expected exactly one package named '{}', found {}".format(name, len(matches)))
         pkg = matches[0]
         filename = pkg["filename"]
-
-        if index != None:
-            # Use checksums from index.json which contains both sha1+sha256 for every file.
-            checksums = index.get(filename)
-            if checksums == None:
-                fail(
-                    "no checksums for '{}' (filename '{}') in index".format(
-                        name,
-                        filename,
-                    )
-                )
-        else:
-            # Fallback for upstream repos without index – use checksums from packages.json
-            checksums = pkg["checksums"]
+        checksums = pkg["checksums"]
 
         url = baseurl + filename
         url = resolve_snapshot_url(url)
 
-        # Always use content based paths for package subtargets – they are
-        # content-addressed (sha256 when available, otherwise the verified
-        # download below still pins the bytes).
-        dl = actions.declare_output(
-            name,
-            has_content_based_path = True,
-        )
+        # Let download() pick the content-based-path flag from the checksums
+        # instead of forcing it: new-style yum snapshots can carry sha1-only
+        # packages whose digests the config may not allow as content paths.
         fetched = download(
             actions = actions,
             url = url,
-            out = dl,
+            out_name = name,
             checksums = checksums,
             size_bytes = _pkg_size_bytes(pkg),
             metadata_run_info = metadata_run_info,
@@ -80,7 +58,6 @@ _download_packages_subtargets = dynamic_actions(
     attrs = {
         "baseurl": dynattrs.value(str),
         "download_run_info": dynattrs.value(RunInfo),
-        "index_json": dynattrs.option(dynattrs.artifact_value()),
         "metadata_run_info": dynattrs.value(RunInfo),
         "packages": dynattrs.dict(str, dynattrs.output()),
         "packages_jsons": dynattrs.dict(str, dynattrs.artifact_value()),
@@ -91,19 +68,17 @@ def download_packages_subtargets(
     *,
     actions: AnalysisActions,
     packages_jsons: dict[str, Artifact],
-    index_json: Artifact | None = None,
     baseurl: str,
     names: list[str],
     extension: str,
     metadata_run_info: RunInfo,
     download_run_info: RunInfo,
 ) -> dict[str, Artifact]:
-    """Download individual packages by name using the checksum index.
+    """Download individual packages by name.
 
-    Searches all provided packages.json files for each name to get its filename,
-    then looks up checksums for that filename in index_json if provided,
-    otherwise falls back to checksums from packages.json.
-    Always uses content based paths.
+    Searches all provided packages.json files for each name to get its
+    filename and checksums (both parsed from the repo's entrypoint-anchored
+    metadata). Uses content based paths when the checksums allow.
 
     This is distinct from packages downloaded as part of normal package-manager
     dependency resolution – it is for the `package_subtargets` feature that
@@ -123,7 +98,6 @@ def download_packages_subtargets(
         _download_packages_subtargets(
             baseurl = baseurl,
             download_run_info = download_run_info,
-            index_json = index_json,
             metadata_run_info = metadata_run_info,
             packages_jsons = packages_jsons,
             packages = {name: out.as_output() for name, out in outputs.items()},
@@ -141,7 +115,6 @@ def _member_nevra(pkg: dict[str, typing.Any]) -> str:
 def _download_members_impl(
     actions: AnalysisActions,
     packages_jsons: dict[str, ArtifactValue],
-    index_json: ArtifactValue | None,
     baseurl: str,
     members: dict[str, typing.Any],
     metadata_run_info: RunInfo,
@@ -159,43 +132,28 @@ def _download_members_impl(
             if nevra not in by_nevra:
                 by_nevra[nevra] = pkg
 
-    index = None
-    if index_json != None:
-        index = index_json.read_json()
-
     for nevra, out in members.items():
         pkg = by_nevra.get(nevra)
         if pkg == None:
             fail("no package found for member '{}'".format(nevra))
         filename = pkg["filename"]
-
-        if index != None:
-            # Use checksums from index.json which contains both sha1+sha256 for every file.
-            checksums = index.get(filename)
-            if checksums == None:
-                fail(
-                    "no checksums for '{}' (filename '{}') in index".format(
-                        nevra,
-                        filename,
-                    )
-                )
-        else:
-            # Fallback for upstream repos without index – use checksums from packages.json
-            checksums = pkg["checksums"]
+        checksums = pkg["checksums"]
 
         url = baseurl + filename
         url = resolve_snapshot_url(url)
 
-        # Always use content based paths for member artifacts – they are
-        # content-addressed via sha256. `download` keeps sha1/sha256 on
+        # No content-based paths for member artifacts: package checksums
+        # are sha256/sha512, and content-based paths need a sha1 we
+        # almost never know. `download` keeps sha1/sha256 on
         # `download_file` and only falls back to the TEMPORARY standalone
         # `download` binary when sha512 is the only known checksum
-        # (remove that fallback when D136802098 lands).
-        dl = actions.declare_output(nevra)
+        # (remove that fallback when D136802098 lands). Let `download`
+        # declare its own output: an output declared here is an
+        # `Artifact`, which `download`'s `out` parameter does not accept.
         fetched = download(
             actions = actions,
             url = url,
-            out = dl.as_output(),
+            out_name = nevra.replace(":", "_"),
             checksums = checksums,
             size_bytes = _pkg_size_bytes(pkg),
             metadata_run_info = metadata_run_info,
@@ -209,7 +167,6 @@ _download_members = dynamic_actions(
     attrs = {
         "baseurl": dynattrs.value(str),
         "download_run_info": dynattrs.value(RunInfo),
-        "index_json": dynattrs.option(dynattrs.artifact_value()),
         "members": dynattrs.dict(str, dynattrs.output()),
         "metadata_run_info": dynattrs.value(RunInfo),
         "packages_jsons": dynattrs.dict(str, dynattrs.artifact_value()),
@@ -220,21 +177,19 @@ def download_members(
     *,
     actions: AnalysisActions,
     packages_jsons: dict[str, Artifact],
-    index_json: Artifact | None = None,
     baseurl: str,
     nevras: list[str],
     metadata_run_info: RunInfo,
     download_run_info: RunInfo,
 ) -> dict[str, Artifact]:
-    """Download every repo member by `{name}_{version}_{arch}` using the
-    checksum index.
+    """Download every repo member by `{name}_{version}_{arch}`.
 
     This is the beefed-up version of `download_packages_subtargets`: instead
     of a caller-provided list of package names, `nevras` is the full
     `members` attr (emitted by the snapshot binary) and every entry becomes
     an artifact keyed by that identifier. URLs and checksums come from the
-    index files exactly like `download_packages_subtargets`. Always uses
-    content based paths.
+    packages.json files exactly like `download_packages_subtargets`. Always
+    uses content based paths.
     """
     if not nevras:
         return {}
@@ -253,7 +208,6 @@ def download_members(
         _download_members(
             baseurl = baseurl,
             download_run_info = download_run_info,
-            index_json = index_json,
             metadata_run_info = metadata_run_info,
             packages_jsons = packages_jsons,
             members = {nevra: out.as_output() for nevra, out in outputs.items()},

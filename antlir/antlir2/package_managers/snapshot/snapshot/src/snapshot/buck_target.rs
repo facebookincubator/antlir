@@ -37,8 +37,8 @@ pub struct YumRepo {
     pub arches: Vec<String>,
     pub baseurl: String,
     /// `{name}_{version}_{arch}` identifiers of every package in the repo.
-    /// The `repo()` rule downloads all of these (via the index) and
-    /// exposes them as `packages` subtargets and in `YumRepoInfo`.
+    /// The `repo()` rule downloads all of these (checksums from repodata)
+    /// and exposes them as `packages` subtargets and in `YumRepoInfo`.
     /// Rendered manually (see `render_target`: `members_compressed`
     /// when `compress_members` applies, else `members_starlark`), so
     /// serde skips it.
@@ -52,12 +52,7 @@ pub struct YumRepo {
         alias = "package_subtargets"
     )]
     pub package_aliases_subtargets: BTreeSet<String>,
-    #[serde(
-        rename = "index_checksums",
-        alias = "repomd_checksums",
-        alias = "snapshot_index_checksums"
-    )]
-    pub index_checksums: RepomdChecksums,
+    pub repomd_checksums: RepomdChecksums,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snapshot_source: Option<Label>,
     pub snapshot_storage: BTreeMap<String, String>,
@@ -398,15 +393,11 @@ pub struct DebSuite {
     pub archive_url: String,
     pub components: Vec<String>,
     pub distribution: String,
-    #[serde(
-        rename = "index_checksums",
-        alias = "inrelease_checksums",
-        alias = "snapshot_index_checksums"
-    )]
-    pub index_checksums: Checksums,
+    pub inrelease_checksums: Checksums,
     /// `{name}_{version}_{arch}` identifiers of every package in the suite.
-    /// The `suite()` rule downloads all of these (via the index) and
-    /// exposes them as `packages` subtargets and in `DebSuiteInfo`.
+    /// The `suite()` rule downloads all of these (checksums from the
+    /// Release-anchored package indexes) and exposes them as `packages`
+    /// subtargets and in `DebSuiteInfo`.
     /// Rendered manually (see `render_target`: `members_compressed`
     /// when `compress_members` applies, else `members_starlark`), so
     /// serde skips it.
@@ -581,7 +572,7 @@ mod tests {
             baseurl: "https://example.com/{arch}/".to_owned(),
             members: BTreeMap::new(),
             package_aliases_subtargets: BTreeSet::new(),
-            index_checksums: RepomdChecksums::Single(cs),
+            repomd_checksums: RepomdChecksums::Single(cs),
             snapshot_source: None,
             snapshot_storage: storage_map(),
             visibility: vec!["PUBLIC".to_owned()],
@@ -604,8 +595,8 @@ mod tests {
         assert!(starlark.contains("arches = ["), "arches");
         assert!(starlark.contains("baseurl ="), "baseurl");
         assert!(
-            starlark.contains("index_checksums ="),
-            "checksums should be generic index_checksums: {starlark}"
+            starlark.contains("repomd_checksums ="),
+            "checksums should be repomd_checksums: {starlark}"
         );
         assert!(
             starlark.contains(&"a".repeat(64)),
@@ -639,7 +630,7 @@ mod tests {
             "name": "my-repo",
             "arches": ["x86_64"],
             "baseurl": "https://example.com/{arch}/",
-            "index_checksums": {"sha256": "a".repeat(64)},
+            "repomd_checksums": {"sha256": "a".repeat(64)},
             "snapshot_storage": {"type": "manifold"},
             "visibility": ["PUBLIC"],
             "gpg_keys": ["fbcode//antlir/rpm/facebook:fb_repo_gpg_keys/RPM-GPG-KEY-Test"],
@@ -688,7 +679,7 @@ mod tests {
             baseurl: "https://example.com/{arch}/".to_owned(),
             members,
             package_aliases_subtargets: subtargets,
-            index_checksums: repomd,
+            repomd_checksums: repomd,
             snapshot_source: None,
             snapshot_storage: storage_map(),
             visibility: vec!["PUBLIC".to_owned()],
@@ -710,8 +701,8 @@ mod tests {
             "member nevra: {starlark}"
         );
         assert!(
-            starlark.contains("index_checksums ="),
-            "should be generic index_checksums: {starlark}"
+            starlark.contains("repomd_checksums ="),
+            "should be repomd_checksums: {starlark}"
         );
         assert!(
             !starlark.contains("Checksums("),
@@ -730,7 +721,7 @@ mod tests {
             archive_url: "https://example.com/archive".to_owned(),
             components: vec!["main".to_owned()],
             distribution: "trixie".to_owned(),
-            index_checksums: cs,
+            inrelease_checksums: cs,
             members: BTreeMap::from([("bash_5.2-5_amd64".to_owned(), "amd64".to_owned())]),
             package_aliases_subtargets: BTreeSet::new(),
             snapshot_source: None,
@@ -750,8 +741,8 @@ mod tests {
             "checksum should contain the hex pattern"
         );
         assert!(
-            starlark.contains("index_checksums ="),
-            "should be generic index_checksums: {starlark}"
+            starlark.contains("inrelease_checksums ="),
+            "should be inrelease_checksums: {starlark}"
         );
         assert!(
             !starlark.contains("Checksums("),
@@ -778,7 +769,7 @@ mod tests {
             archive_url: "https://example.com/archive".to_owned(),
             components: vec!["main".to_owned()],
             distribution: "trixie".to_owned(),
-            index_checksums: cs,
+            inrelease_checksums: cs,
             members: BTreeMap::from([
                 ("bash_5.2-5_amd64".to_owned(), "amd64".to_owned()),
                 ("bash_5.2-5_arm64".to_owned(), "arm64".to_owned()),
@@ -843,7 +834,7 @@ mod tests {
             baseurl: "https://example.com/{arch}/".to_owned(),
             members,
             package_aliases_subtargets: BTreeSet::new(),
-            index_checksums: RepomdChecksums::Single(cs),
+            repomd_checksums: RepomdChecksums::Single(cs),
             snapshot_source: None,
             snapshot_storage: storage_map(),
             visibility: vec!["PUBLIC".to_owned()],
@@ -1056,7 +1047,7 @@ mod tests {
             baseurl: "https://example.com/{arch}/".to_owned(),
             members: BTreeMap::new(),
             package_aliases_subtargets: set,
-            index_checksums: RepomdChecksums::Single(cs),
+            repomd_checksums: RepomdChecksums::Single(cs),
             snapshot_source: None,
             snapshot_storage: storage_map(),
             visibility: vec!["PUBLIC".to_owned()],

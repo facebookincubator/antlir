@@ -19,13 +19,59 @@ RepoInfo = provider(
     ]
 )
 
+def dnf_safe_id(label_name: str) -> str:
+    if "//" in label_name:
+        fail("repo names must not contain consecutive slashes")
+    return label_name.replace("_", "__").replace("/", "_")
+
+def add_solv_files(
+    *,
+    actions: AnalysisActions,
+    makecache: RunInfo,
+    repo_id: str,
+    plain_repodata: typing.Any,
+    repodata_in_subdir: bool = False,
+) -> typing.Any:
+    # Pre-build .solv(x) files so that dnf installation is substantially faster.
+    # repodata_in_subdir is for callers whose plain repodata files sit at the
+    # top level: makecache expects <root>/repodata, so wrap them first.
+    if not is_facebook:
+        return plain_repodata
+    if repodata_in_subdir:
+        repo_root = actions.copied_dir(
+            "repo_root_for_solv",
+            {
+                "repodata": plain_repodata,
+            },
+        )
+        repodata_arg = cmd_args(repo_root, format = "{}/repodata")
+        repodata = actions.declare_output("repodata_with_solv", dir = True)
+        actions.run(
+            cmd_args(
+                makecache,
+                repo_id,
+                repodata_arg,
+                repodata.as_output(),
+            ),
+            category = "solv",
+        )
+        return repodata
+    repodata = actions.declare_output("repodata_with_solv", dir = True, has_content_based_path = False)
+    actions.run(
+        cmd_args(
+            makecache,
+            repo_id,
+            plain_repodata,
+            repodata.as_output(),
+        ),
+        category = "solv",
+    )
+    return repodata
+
 def _impl(ctx: AnalysisContext) -> list[Provider]:
     rpm_infos = [rpm[RpmInfo] for rpm in ctx.attrs.rpms]
 
-    if "//" in ctx.label.name:
-        fail("repo names must not contain consecutive slashes")
-
-    repo_id = ctx.label.name.replace("_", "__").replace("/", "_")
+    repo_id = dnf_safe_id(ctx.label.name)
 
     # Construct repodata XML blobs from each individual RPM
     xml_dir = ctx.actions.declare_output("xml", dir = True, has_content_based_path = False)
@@ -53,21 +99,13 @@ def _impl(ctx: AnalysisContext) -> list[Provider]:
     else:
         plain_repodata = ctx.attrs.repodata
 
-    if is_facebook:
-        # Pre-build .solv(x) files so that dnf installation is substantially faster
-        # TODO: use repomdxml2solv from libsolv-tools instead of this sketchiness
-        repodata = ctx.actions.declare_output("repodata_with_solv", dir = True, has_content_based_path = False)
-        ctx.actions.run(
-            cmd_args(
-                ctx.attrs.makecache[RunInfo],
-                repo_id,
-                plain_repodata,
-                repodata.as_output(),
-            ),
-            category = "solv",
-        )
-    else:
-        repodata = plain_repodata
+    # TODO: use repomdxml2solv from libsolv-tools instead of this sketchiness
+    repodata = add_solv_files(
+        actions = ctx.actions,
+        makecache = ctx.attrs.makecache[RunInfo],
+        repo_id = repo_id,
+        plain_repodata = plain_repodata,
+    )
 
     # Create an artifact that is the _entire_ repository for completely offline
     # usage

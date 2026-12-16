@@ -182,7 +182,7 @@ const TRANSFER_MAX_BACKOFF: Duration = Duration::from_secs(30);
 /// Attempt-bounded retry helper for package and metadata transfers. Sleeps between attempts
 /// and hands the last error back to the caller once the budget is spent.
 ///
-/// Unlike [`super::storage::retry_policy`] the backoff here is deliberately not bounded by
+/// The backoff here is deliberately not bounded by
 /// wall clock: a legitimate multi-gigabyte transfer runs for longer than any
 /// sane `max_elapsed_time`, so an elapsed-time bound would make backoff refuse
 /// to retry after the very first failure.
@@ -1182,10 +1182,6 @@ mod tests {
             _key: &str,
         ) -> Result<()> {
             Ok(())
-        }
-
-        async fn get_file_checksums(&self, _key: &str) -> Result<snapshot_common::Checksums> {
-            Ok(snapshot_common::Checksums::new_sha256([0; 32]))
         }
 
         async fn fast_copy_flat(

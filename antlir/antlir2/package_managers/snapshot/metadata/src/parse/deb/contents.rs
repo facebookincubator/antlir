@@ -27,10 +27,15 @@ use clap::Parser;
 /// while the shared libraries in it are a few MiB.
 #[derive(Parser, Debug)]
 pub(crate) struct ParseContents {
-    /// Path to Contents index file, gzipped or not. Snapshots keep the blob
-    /// exactly as the archive published it, so the encoding is not known until
-    /// the file is opened.
-    contents: PathBuf,
+    /// Repodata directory (the `dists/<distribution>/` subtree). The
+    /// Contents index is the single `Contents-<arch>*` file under
+    /// `<component>/`, falling back to the suite-wide one at the
+    /// root; either may be compressed or not.
+    repodata_dir: PathBuf,
+    /// Component to parse indexes for (e.g. main)
+    component: String,
+    /// Architecture to parse indexes for (e.g. amd64)
+    arch: String,
     /// Output path (or - for stdout)
     out: PathBuf,
 }
@@ -90,23 +95,19 @@ fn parse<R: BufRead>(reader: R) -> Result<BTreeMap<String, BTreeSet<String>>> {
     Ok(out)
 }
 
-fn maybe_gunzip<'a, R: BufRead + 'a>(mut reader: R) -> Result<Box<dyn BufRead + 'a>> {
-    if reader.fill_buf()?.starts_with(&[0x1f, 0x8b]) {
-        Ok(Box::new(BufReader::new(flate2::read::GzDecoder::new(
-            reader,
-        ))))
-    } else {
-        Ok(Box::new(reader))
-    }
+fn maybe_gunzip<'a, R: BufRead + 'a>(reader: R) -> Result<Box<dyn BufRead + 'a>> {
+    crate::parse::maybe_decompress(reader)
 }
 
 impl ParseContents {
     #[tracing::instrument(err)]
     pub(crate) fn run(&self) -> Result<()> {
-        let infile = maybe_gunzip(BufReader::new(stdio_path::open(&self.contents)?))
-            .with_context(|| format!("while opening {}", self.contents.display()))?;
-        let out =
-            parse(infile).with_context(|| format!("while parsing {}", self.contents.display()))?;
+        let stem = format!("Contents-{}", self.arch);
+        let contents = crate::parse::find_index(&self.repodata_dir.join(&self.component), &stem)
+            .or_else(|_| crate::parse::find_index(&self.repodata_dir, &stem))?;
+        let infile = maybe_gunzip(BufReader::new(stdio_path::open(&contents)?))
+            .with_context(|| format!("while opening {}", contents.display()))?;
+        let out = parse(infile).with_context(|| format!("while parsing {}", contents.display()))?;
 
         let mut outfile = BufWriter::new(stdio_path::create(&self.out)?);
         serde_json::to_writer(&mut outfile, &out)?;

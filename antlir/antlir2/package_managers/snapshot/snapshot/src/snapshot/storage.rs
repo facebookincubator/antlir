@@ -8,12 +8,9 @@
 use std::num::NonZeroU32;
 use std::path::Path;
 use std::sync::OnceLock;
-use std::time::Duration;
 
 use anyhow::Result;
 use async_trait::async_trait;
-use backoff::ExponentialBackoff;
-use backoff::ExponentialBackoffBuilder;
 use serde::Deserialize;
 use serde::Serialize;
 use snapshot_common::Checksums;
@@ -46,21 +43,6 @@ pub(crate) fn set_write_qps(qps: NonZeroU32) {
 #[cfg(facebook)]
 pub(crate) fn write_qps() -> NonZeroU32 {
     WRITE_QPS.get().copied().unwrap_or(DEFAULT_WRITE_QPS)
-}
-
-const INITIAL_BACKOFF: Duration = Duration::from_secs(1);
-const MAX_ELAPSED: Duration = Duration::from_secs(60);
-
-/// Exponential-backoff policy (with built-in jitter) for retrying transient
-/// operations against the storage backend.
-///
-/// Bounding by wall clock is right here because these are small, fast RPCs; it
-/// is not right for package transfers, which bound by attempt count instead.
-pub(crate) fn retry_policy() -> ExponentialBackoff {
-    ExponentialBackoffBuilder::new()
-        .with_initial_interval(INITIAL_BACKOFF)
-        .with_max_elapsed_time(Some(MAX_ELAPSED))
-        .build()
 }
 
 /// The status of a blob in storage.
@@ -138,12 +120,6 @@ pub(crate) trait Storage: Send + Sync {
     /// identified by `checksums`. Used to (re)build the tree namespace from
     /// content-addressed flat objects that are already known to exist.
     async fn symlink_flat_to_tree(&self, checksums: &Checksums, key: &str) -> Result<()>;
-
-    /// Get the checksums for a file already stored in the tree namespace,
-    /// by reading its Manifold metadata. Useful for building a complete
-    /// index that contains both sha1 and sha256 even when the original
-    /// packages.json only had sha256.
-    async fn get_file_checksums(&self, key: &str) -> Result<Checksums>;
 
     /// Ensure parent directories for the given tree keys exist. This is a
     /// batched, deduplicated version of `ensure_tree_dir` used to pre-warm

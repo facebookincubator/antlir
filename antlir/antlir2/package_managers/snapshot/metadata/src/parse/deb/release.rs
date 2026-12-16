@@ -366,6 +366,16 @@ fn parse<R: BufRead>(reader: R) -> Result<Out> {
             filetype: filetype.to_owned(),
         };
 
+        // Packages indexes are only ever taken in their `.xz`
+        // variant: every archive we use publishes it and our mirrors
+        // serve it, while the uncompressed index may be listed
+        // without being served. Other variants never become a
+        // download candidate. (Contents keeps the ranked choice
+        // below: many archives publish it only gzipped.)
+        if kind == IndexKind::Packages && entry.filetype != "xz" {
+            continue;
+        }
+
         let Some(component) = component else {
             insert_best(&mut suite_contents, arch, entry);
             continue;
@@ -588,8 +598,8 @@ SHA256:
             "Date: Wed, 11 Nov 2026 00:05:46 +0000\n",
             "Suite: noble-pgdg-archive\n",
             "SHA256:\n",
-            " ac57ac8fb691c2d729371777f9f46ab7863ecb1a7dbccd559a48336ad29039c5 17911376 main/binary-amd64/Packages\n",
-            " d5900e7229d24a642ed794a2a6a35d9f810fd682e206db21d494208f3147fba6 17499259 main/binary-arm64/Packages\n",
+            " ac57ac8fb691c2d729371777f9f46ab7863ecb1a7dbccd559a48336ad29039c5 17911376 main/binary-amd64/Packages.xz\n",
+            " d5900e7229d24a642ed794a2a6a35d9f810fd682e206db21d494208f3147fba6 17499259 main/binary-arm64/Packages.xz\n",
             " 8a83738a58b9c6b378019f3593b9ac740efe32af7c5b53930c521218c1ac8fb2 3303844 main/source/Sources\n",
         );
         let out = parse(Cursor::new(input)).expect("failed to parse");
@@ -612,9 +622,9 @@ SHA256:
             "Architectures: amd64 arm64\n",
             "Description: Ubuntu Stonking 26.10\n",
             "SHA512:\n",
-            " a820c19528163ad4db0b1873d56219204a1249d02413b6df0dfdb40a1ece9fca008f40917072f216785d0fa88ca06363db217ed5e80ef6a541f487c309fff7ed 6508829 main/binary-amd64/Packages\n",
-            " 5922e68d2f32b224335d340f020294c04c2e16fbd2b514e3fc071f250208dc9ab8460a0e97528613e1d89d7993dae955176bde0c010ff39f0b2db9f52f70c492 6508829 main/binary-amd64/Packages\n",
-            " 2405a8574932616f05e3ca9585ac180d858525a69f81095b8b86958594162bc8de2939400b986fa058ff1ab84941dcf3a56c6f6700070f1a10a9673989a294b2 6520091 main/binary-arm64/Packages\n",
+            " a820c19528163ad4db0b1873d56219204a1249d02413b6df0dfdb40a1ece9fca008f40917072f216785d0fa88ca06363db217ed5e80ef6a541f487c309fff7ed 6508829 main/binary-amd64/Packages.xz\n",
+            " 5922e68d2f32b224335d340f020294c04c2e16fbd2b514e3fc071f250208dc9ab8460a0e97528613e1d89d7993dae955176bde0c010ff39f0b2db9f52f70c492 6508829 main/binary-amd64/Packages.xz\n",
+            " 2405a8574932616f05e3ca9585ac180d858525a69f81095b8b86958594162bc8de2939400b986fa058ff1ab84941dcf3a56c6f6700070f1a10a9673989a294b2 6520091 main/binary-arm64/Packages.xz\n",
         );
         let out = parse(Cursor::new(input)).expect("failed to parse sha512-only input");
 
@@ -627,23 +637,23 @@ SHA256:
         assert_eq!(
             main.packages["amd64"],
             BlobDl {
-                href: "main/binary-amd64/Packages".into(),
+                href: "main/binary-amd64/Packages.xz".into(),
                 size: 6508829,
                 checksums: Checksums::new_sha512(hex!(
                     "5922e68d2f32b224335d340f020294c04c2e16fbd2b514e3fc071f250208dc9ab8460a0e97528613e1d89d7993dae955176bde0c010ff39f0b2db9f52f70c492"
                 )),
-                filetype: "".into(),
+                filetype: "xz".into(),
             },
         );
         assert_eq!(
             main.packages["arm64"],
             BlobDl {
-                href: "main/binary-arm64/Packages".into(),
+                href: "main/binary-arm64/Packages.xz".into(),
                 size: 6520091,
                 checksums: Checksums::new_sha512(hex!(
                     "2405a8574932616f05e3ca9585ac180d858525a69f81095b8b86958594162bc8de2939400b986fa058ff1ab84941dcf3a56c6f6700070f1a10a9673989a294b2"
                 )),
-                filetype: "".into(),
+                filetype: "xz".into(),
             },
         );
     }
@@ -656,16 +666,16 @@ SHA256:
             "Date: Thu, 15 Oct 2026 12:18:34 UTC\n",
             "Architectures: amd64\n",
             "SHA256:\n",
-            " abababababababababababababababababababababababababababababababab 1271815 main/binary-amd64/Packages.gz\n",
+            " abababababababababababababababababababababababababababababababab 1271815 main/binary-amd64/Packages.xz\n",
             "SHA512:\n",
-            " a820c19528163ad4db0b1873d56219204a1249d02413b6df0dfdb40a1ece9fca008f40917072f216785d0fa88ca06363db217ed5e80ef6a541f487c309fff7ed 1271815 main/binary-amd64/Packages.gz\n",
+            " a820c19528163ad4db0b1873d56219204a1249d02413b6df0dfdb40a1ece9fca008f40917072f216785d0fa88ca06363db217ed5e80ef6a541f487c309fff7ed 1271815 main/binary-amd64/Packages.xz\n",
         );
         let out = parse(Cursor::new(input)).expect("failed to parse mixed input");
 
         let main = &out.components["main"];
         let entry = &main.packages["amd64"];
-        assert_eq!(entry.href, "main/binary-amd64/Packages.gz");
-        assert_eq!(entry.filetype, "gz");
+        assert_eq!(entry.href, "main/binary-amd64/Packages.xz");
+        assert_eq!(entry.filetype, "xz");
         assert_eq!(
             entry.checksums.sha256_hex().as_deref(),
             Some("abababababababababababababababababababababababababababababababab"),

@@ -5,11 +5,10 @@
 
 load("//antlir/antlir2/bzl:platform.bzl", "rule_with_default_target_platform")
 load("//antlir/antlir2/package_managers/snapshot:download.bzl", "download")
-load("//antlir/antlir2/package_managers/snapshot:download_from_index.bzl", "download_from_index")
 load("//antlir/antlir2/package_managers/snapshot:download_packages_subtargets.bzl", "download_members", "download_packages_subtargets")
 load("//antlir/antlir2/package_managers/snapshot:members.bzl", "expand_members")
 load("//antlir/antlir2/package_managers/snapshot:snapshottable.bzl", "SnapshottableInfo")
-load(":packages_index.bzl", "download_component_package_indexes")
+load(":repodata.bzl", "download_repodata")
 
 # Per-snapshot-run cache buster for the nondeterministic InRelease
 # download, set by the snapshot binary (`-c
@@ -23,7 +22,6 @@ ComponentInfo = provider(
         "arch": str,
         "name": str,
         "packages_json": Artifact,
-        "packages_txt": Artifact,
     }
 )
 
@@ -42,6 +40,10 @@ DebSuiteInfo = provider(
         # by `_suite_get_deb`; consumers call this instead of branching on
         # how the suite exports its .debs.
         "get_deb": provider_field(typing.Any),
+        # Checksums pinning this suite's InRelease entrypoint (empty for
+        # upstream suites). The snapshotter compares these against the
+        # new tree's InRelease for its cheap unchanged check.
+        "inrelease_checksums": dict[str, str],
         # Member .deb artifacts keyed by `{name}_{version}_{arch}`,
         # covering every package in the suite.
         "members": dict[str, Artifact],
@@ -93,9 +95,6 @@ def _suite_get_deb(
         download_run_info = download_run_info,
     )
 
-def _contents_relpath(distribution: str, component: str, arch: str) -> str:
-    return "dists/{}/{}/Contents-{}".format(distribution, component, arch)
-
 def _suite_impl(ctx: AnalysisContext) -> list[Provider]:
     archive_url = ctx.attrs.archive_url
     if not archive_url.endswith("/"):
@@ -103,71 +102,24 @@ def _suite_impl(ctx: AnalysisContext) -> list[Provider]:
     distribution = ctx.attrs.distribution or ctx.label.name
     suite_baseurl = archive_url + "dists/" + distribution + "/"
 
-    # If index_checksums is provided (snapshotted repo), download index.json
-    # and use it to fetch Release and Packages indexes via dynamic deps for determinism.
-    index_json = None
-    per_arch_packages_from_index = None
-    if ctx.attrs.index_checksums:
-        index_json = download(
-            actions = ctx.actions,
-            out = ctx.actions.declare_output("index.json", has_content_based_path = False).as_output(),
-            url = archive_url + "index.json",
-            checksums = ctx.attrs.index_checksums,
-            allow_nondeterministic_downloads = False,
-            download_run_info = ctx.attrs._download_bin[RunInfo],
-        )
+    # Entrypoint-anchored, mirroring the yum repomd.xml flow: download
+    # InRelease (pinned by `inrelease_checksums` for snapshotted suites)
+    # and let the checksums inside it anchor the Packages indexes below.
+    # No index.json is computed, saved, or read in this flow; the spec
+    # guarantees every archive publishes an InRelease.
+    release_file = download(
+        actions = ctx.actions,
+        out_name = "InRelease",
+        url = suite_baseurl + "InRelease",
+        metadata_run_info = ctx.attrs._metadata_bin[RunInfo],
+        download_run_info = ctx.attrs._download_bin[RunInfo],
+        checksums = ctx.attrs.inrelease_checksums,
+        allow_nondeterministic_downloads = True,
+        cache_buster = ctx.attrs._cache_buster,
+    )
+    inrelease_file = release_file
 
-        # Intentionally skip verifying the inrelease_checksums attr because we
-        # use the unsigned Release file inside the antlir2 managed snapshots
-        release_relpath = "dists/{}/Release".format(distribution)
-        from_index = download_from_index(
-            actions = ctx.actions,
-            index_json = index_json,
-            baseurl = archive_url,
-            relpaths = [release_relpath],
-            metadata_run_info = ctx.attrs._metadata_bin[RunInfo],
-            download_run_info = ctx.attrs._download_bin[RunInfo],
-        )
-        release_file = from_index[release_relpath]
-
-        # Also download the Packages and Contents indexes via index for
-        # determinism when snapshotted. A snapshot only ever holds bytes the
-        # archive published; anything derived from them is a buck action so it
-        # can be changed without re-snapshotting. Contents is optional in the
-        # archive format (and absent from snapshots taken before it was
-        # collected), so a missing one only means nothing in that component can
-        # be found by soname.
-        needed_relpaths = []
-        contents_relpaths = []
-        for arch in ctx.attrs.architectures:
-            for comp in ctx.attrs.components:
-                needed_relpaths.append("dists/{}/{}/binary-{}/Packages".format(distribution, comp, arch))
-                contents_relpaths.append(_contents_relpath(distribution, comp, arch))
-        per_arch_packages_from_index = download_from_index(
-            actions = ctx.actions,
-            index_json = index_json,
-            baseurl = archive_url,
-            relpaths = needed_relpaths,
-            optional_relpaths = contents_relpaths,
-            metadata_run_info = ctx.attrs._metadata_bin[RunInfo],
-            download_run_info = ctx.attrs._download_bin[RunInfo],
-        )
-    else:
-        release_file = download(
-            actions = ctx.actions,
-            out_name = "InRelease",
-            url = suite_baseurl + "InRelease",
-            metadata_run_info = ctx.attrs._metadata_bin[RunInfo],
-            download_run_info = ctx.attrs._download_bin[RunInfo],
-            checksums = ctx.attrs.inrelease_checksums,
-            allow_nondeterministic_downloads = True,
-            cache_buster = ctx.attrs._cache_buster,
-        )
-
-    metadata_tree = {}
-
-    release_json = ctx.actions.declare_output("release.json", has_content_based_path = True)
-    metadata_tree["release.json"] = release_json
+    release_json = ctx.actions.declare_output("release.json")
     ctx.actions.run(
         cmd_args(
             ctx.attrs._metadata_bin[RunInfo],
@@ -181,73 +133,34 @@ def _suite_impl(ctx: AnalysisContext) -> list[Provider]:
         identifier = "InRelease",
     )
 
-    # Download package indexes for each architecture
-    per_arch_indexes = {}
-    if per_arch_packages_from_index != None:
-        # Snapshotted path: Packages txt already downloaded deterministically via index.
-        for arch in ctx.attrs.architectures:
-            arch_map = {}
-            for comp in ctx.attrs.components:
-                relpath = "dists/{}/{}/binary-{}/Packages".format(distribution, comp, arch)
-                txt_artifact = per_arch_packages_from_index[relpath]
-                json_out = ctx.actions.declare_output(
-                    "{}/{}/packages.json".format(arch, comp),
-                    has_content_based_path = True,
-                )
-                ctx.actions.run(
-                    cmd_args(
-                        ctx.attrs._metadata_bin[RunInfo],
-                        "parse",
-                        "deb",
-                        "packages",
-                        txt_artifact,
-                        json_out.as_output(),
-                    ),
-                    category = "parse",
-                    identifier = "snapshotted/{}/{}/Packages".format(arch, comp),
-                )
-                contents_artifact = per_arch_packages_from_index[_contents_relpath(distribution, comp, arch)]
-                sonames_out = ctx.actions.declare_output(
-                    "{}/{}/sonames.json".format(arch, comp),
-                    has_content_based_path = True,
-                )
-                ctx.actions.run(
-                    cmd_args(ctx.attrs._metadata_bin[RunInfo], "parse", "deb", "contents", contents_artifact, sonames_out.as_output()),
-                    category = "parse",
-                    identifier = "snapshotted/{}/{}/Contents".format(arch, comp),
-                )
-                arch_map[comp] = struct(
-                    txt = txt_artifact,
-                    json = json_out,
-                    contents = contents_artifact,
-                    sonames = sonames_out,
-                )
-            per_arch_indexes[arch] = arch_map
-    else:
-        for arch in ctx.attrs.architectures:
-            per_arch_indexes[arch] = download_component_package_indexes(
-                actions = ctx.actions,
-                release_json = release_json,
-                components = ctx.attrs.components,
-                arch = arch,
-                suite_baseurl = suite_baseurl,
-                metadata_run_info = ctx.attrs._metadata_bin[RunInfo],
-                download_run_info = ctx.attrs._download_bin[RunInfo],
-            )
+    # Download every published index for every arch/component into a
+    # single repodata directory artifact, using the checksums the
+    # (pinned) InRelease carries for them. Rules never name an
+    # individual index file again: the directory is what the local
+    # archive and the snapshot tree are built from, and the parsers
+    # locate the Packages/Contents variants inside it.
+    repodata = download_repodata(
+        actions = ctx.actions,
+        architectures = ctx.attrs.architectures,
+        components = ctx.attrs.components,
+        suite_baseurl = suite_baseurl,
+        release_json = release_json,
+        metadata_run_info = ctx.attrs._metadata_bin[RunInfo],
+        download_run_info = ctx.attrs._download_bin[RunInfo],
+    )
 
-    components = [
-        ComponentInfo(name = c, arch = arch, packages_json = p.json, packages_txt = p.txt)
-        for arch, arch_indexes in per_arch_indexes.items()
-        for c, p in arch_indexes.items()
-    ]
-    components_json = ctx.actions.write_json("components.json", components, with_inputs = True, has_content_based_path = False)
+    components = []
+    for key, packages_json in repodata.packages_jsons.items():
+        arch, cname = key.split("/", 1)
+        components.append(ComponentInfo(name = cname, arch = arch, packages_json = packages_json))
+    components_json = ctx.actions.write_json(
+        "components.json",
+        [{"arch": c.arch, "name": c.name} for c in components],
+    )
 
-    components_subtargets = {}
-    for arch, arch_indexes in per_arch_indexes.items():
-        for cname, c in arch_indexes.items():
-            key = arch + "/" + cname
-            components_subtargets[key] = [DefaultInfo(sub_targets = {"packages.json": [DefaultInfo(c.json)]})]
-            metadata_tree["components/" + key + "/packages.json"] = c.json
+    components_subtargets = {
+        key: [DefaultInfo(sub_targets = {"packages.json": [DefaultInfo(packages_json)]})] for key, packages_json in repodata.packages_jsons.items()
+    }
 
     # Generate a custom Release that only lists the components we care
     # about. It is unsigned: consumers read the archive as a trusted
@@ -256,64 +169,59 @@ def _suite_impl(ctx: AnalysisContext) -> list[Provider]:
     # only key ever used here was a dummy with its secret in-tree).
     generated_release = ctx.actions.declare_output(
         "generated-Release",
-        has_content_based_path = True,
-    )
-    generate_cmd = cmd_args(
-        ctx.attrs._metadata_bin[RunInfo],
-        "generate",
-        "deb",
-        "release",
-        cmd_args(release_json, format = "--release-json={}"),
-        cmd_args(components_json, format = "--components-json={}"),
-        generated_release.as_output(),
     )
     ctx.actions.run(
-        generate_cmd,
+        cmd_args(
+            ctx.attrs._metadata_bin[RunInfo],
+            "generate",
+            "deb",
+            "release",
+            cmd_args(release_json, format = "--release-json={}"),
+            cmd_args(repodata.dir, format = "--repodata-dir={}"),
+            cmd_args(components_json, format = "--components-json={}"),
+            generated_release.as_output(),
+        ),
         category = "generate",
         identifier = "Release",
     )
 
     dist_prefix = "dists/" + distribution + "/"
-    archive_dir_srcs = {
+
+    # The local archive apt reads: the repodata directory at its
+    # dists/<distribution>/ home, the generated Release listing it, and
+    # the soname maps derived from Contents (apt ignores those; the
+    # resolver reads them out of the same directory to answer "which
+    # package provides this soname").
+    archive_map = {
+        "dists/" + distribution: repodata.dir,
         dist_prefix + "Release": generated_release,
     }
+    for key, sonames in repodata.sonames.items():
+        arch, cname = key.split("/", 1)
+        archive_map[dist_prefix + cname + "/sonames-" + arch + ".json"] = sonames
+    archive_dir = ctx.actions.copied_dir("archive", archive_map, has_content_based_path = False)
 
-    # Index files as the archive published them. These are what a snapshot
-    # preserves; the soname map below is derived from Contents by a buck action
-    # on both paths, so its extraction can change without re-snapshotting.
-    snapshot_srcs = dict(archive_dir_srcs)
-    for arch, arch_indexes in per_arch_indexes.items():
-        for cname, c in arch_indexes.items():
-            packages_relpath = dist_prefix + cname + "/binary-" + arch + "/Packages"
-            archive_dir_srcs[packages_relpath] = c.txt
-            snapshot_srcs[packages_relpath] = c.txt
-            snapshot_srcs[_contents_relpath(distribution, cname, arch)] = c.contents
+    # The snapshot tree stores the same files at the same paths (the
+    # snapshotter uploads the tree verbatim), plus the bookkeeping
+    # JSONs it needs to regenerate targets later. The upstream
+    # InRelease is stored verbatim (like yum stores its repomd): it is
+    # the entrypoint the snapshot generator pins with
+    # `inrelease_checksums`.
+    metadata_map = dict(archive_map)
+    metadata_map["release.json"] = release_json
+    metadata_map[dist_prefix + "InRelease"] = inrelease_file
+    for key, packages_json in repodata.packages_jsons.items():
+        metadata_map["components/" + key + "/packages.json"] = packages_json
+    metadata_tree = ctx.actions.copied_dir("snapshottable_metadata", metadata_map, has_content_based_path = False)
 
-            # apt ignores this (it is not listed in the InRelease we generate),
-            # but the resolver reads it out of the same directory to answer
-            # "which package provides this soname".
-            archive_dir_srcs[dist_prefix + cname + "/sonames-" + arch + ".json"] = c.sonames
-
-    archive_dir = ctx.actions.copied_dir("archive", archive_dir_srcs)
-    # For snapshotting, emit `dists/...` directly at the metadata tree root
-    # (without an extra `archive/` wrapper). The Rust snapshot code stores
-    # files at `tree/{prefix}/{relpath}`, and `archive_url` is now
-    # `tree_base_url` (no `archive` segment), so `archive_url + "dists/..."`
-    # correctly resolves to the stored location. This removes the need for
-    # post-hoc `archive/` stripping in the index generation.
-    for path, artifact in snapshot_srcs.items():
-        metadata_tree[path] = artifact
-    metadata_tree = ctx.actions.copied_dir("snapshottable_metadata", metadata_tree)
-
-    all_packages_indexes = [p.json for arch_indexes in per_arch_indexes.values() for p in arch_indexes.values()]
+    all_packages_indexes = list(repodata.packages_jsons.values())
 
     # Package aliases expose individual .debs by name (first match wins),
-    # using the checksum index with content based paths.
+    # using the checksums parsed from the package indexes.
     aliases = sorted({a: True for a in ctx.attrs.package_subtargets + ctx.attrs.package_aliases_subtargets}.keys())
     alias_outputs = download_packages_subtargets(
         actions = ctx.actions,
-        packages_jsons = {arch + "/" + cname: p.json for arch, arch_indexes in per_arch_indexes.items() for cname, p in arch_indexes.items()},
-        index_json = index_json if ctx.attrs.index_checksums else None,
+        packages_jsons = repodata.packages_jsons,
         baseurl = archive_url,
         names = aliases,
         extension = ".deb",
@@ -335,8 +243,7 @@ def _suite_impl(ctx: AnalysisContext) -> list[Provider]:
     )
     member_outputs = download_members(
         actions = ctx.actions,
-        packages_jsons = {arch + "/" + cname: p.json for arch, arch_indexes in per_arch_indexes.items() for cname, p in arch_indexes.items()},
-        index_json = index_json if ctx.attrs.index_checksums else None,
+        packages_jsons = repodata.packages_jsons,
         baseurl = archive_url,
         nevras = member_nevras,
         metadata_run_info = ctx.attrs._metadata_bin[RunInfo],
@@ -354,7 +261,6 @@ def _suite_impl(ctx: AnalysisContext) -> list[Provider]:
                             "Release": [DefaultInfo(release_file)],
                             "archive": [DefaultInfo(archive_dir)],
                             "components": [DefaultInfo(sub_targets = components_subtargets)],
-                            "index.json": [DefaultInfo(index_json)],
                             "release.json": [DefaultInfo(release_json)],
                         }
                     )
@@ -368,6 +274,7 @@ def _suite_impl(ctx: AnalysisContext) -> list[Provider]:
             archive_url = archive_url,
             base_variant = ctx.attrs.base_variant,
             distribution = distribution,
+            inrelease_checksums = ctx.attrs.inrelease_checksums,
             components = components,
             get_deb = lambda actions, pkg, _md = ctx.attrs._metadata_bin[RunInfo], _dl = ctx.attrs._download_bin[RunInfo]: _suite_get_deb(
                 actions, archive_url, member_outputs, pkg, _md, _dl
@@ -405,12 +312,6 @@ _suite = rule(
         ),
         "components": attrs.list(attrs.string()),
         "distribution": attrs.option(attrs.string(), default = None),
-        "index_checksums": attrs.dict(
-            attrs.string(),
-            attrs.string(),
-            default = {},
-            doc = "Checksum for the snapshot index.json file that contains sha1+sha256 of other blobs",
-        ),
         "inrelease_checksums": attrs.dict(
             attrs.string(),
             attrs.string(),
@@ -420,7 +321,7 @@ _suite = rule(
         "members": attrs.list(
             attrs.string(),
             default = [],
-            doc = "Full `{name}_{version}_{arch}` NEVRAs: arch-independent members plus (via select) single-arch members for the current arch. The snapshot binary emits this as a plain list plus a per-arch select(); the rule downloads all members (via the index) and exposes them as `packages` subtargets and in `DebSuiteInfo`.",
+            doc = "Full `{name}_{version}_{arch}` NEVRAs: arch-independent members plus (via select) single-arch members for the current arch. The snapshot binary emits this as a plain list plus a per-arch select(); the rule downloads all members (checksums from the package indexes) and exposes them as `packages` subtargets and in `DebSuiteInfo`.",
         ),
         "members_allowlist": attrs.option(
             attrs.source(),
