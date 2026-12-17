@@ -10,7 +10,7 @@
 load("//antlir/antlir2/bzl:platform.bzl", "arch_to_platform")
 load("//antlir/antlir2/package_managers/deb:suite.bzl", "DebSuiteInfo")
 load("//antlir/antlir2/package_managers/snapshot:snapshottable.bzl", "SnapshottableInfo")
-load("//antlir/antlir2/package_managers/yum:repo.bzl", "YumRepoInfo")
+load("//antlir/antlir2/package_managers/yum:repo.bzl", "YumRepoInfo", "YumRepoSetInfo")
 
 def _snapshot_root(ctx: bxl.Context):
     # `--snapshot_root`, a cell-qualified package prefix such as
@@ -92,6 +92,21 @@ def _configured_target(ctx: bxl.Context, label, base_modifiers):
             return target, modifiers
     return None, base_modifiers
 
+def _repo_set_membership(ctx: bxl.Context, label, base_modifiers):
+    # Membership per arch. A set that doesn't configure on an arch
+    # simply has no branch for it.
+    repos_by_arch = {}
+    for arch in ("x86_64", "aarch64"):
+        configured = ctx.configured_targets(
+            label,
+            modifiers = base_modifiers + [arch_to_platform(arch)],
+        )
+        if configured == None:
+            continue
+        info = ctx.analysis(configured).providers()[YumRepoSetInfo]
+        repos_by_arch[arch] = sorted([str(dep.label.raw_target()) for dep in info.repos.values()])
+    return repos_by_arch
+
 def _prepare_impl(ctx: bxl.Context):
     bxl_actions = ctx.bxl_actions()
     actions = bxl_actions.actions
@@ -102,12 +117,52 @@ def _prepare_impl(ctx: bxl.Context):
     root = _snapshot_root(ctx)
     existing_snapshots = _existing_snapshot_labels(ctx, root)
 
-    flat_targets = [t for targets in ctx.cli_args.target for t in targets]
-    for _target_index, target_label in enumerate(flat_targets):
-        # Avoid stacking conflicting cpu modifiers: if ctx.modifiers already contains a cpu modifier,
-        # we need to handle yum arch modifier carefully.
-        base_modifiers = [m for m in ctx.modifiers if "cpu:" not in m]
+    # A repo set isn't snapshottable itself. It names repos that are,
+    # so expand it into its members and remember the membership: Rust
+    # writes the set back out beside the snapshots, naming those
+    # instead of the live repos. Membership is read per arch, since a
+    # set's `select()` can put a repo on one arch only, and nested sets
+    # arrive already flattened by the rule.
+    base_modifiers = [m for m in ctx.modifiers if "cpu:" not in m]
+    repo_labels = []
+    seen_repos = {}
+    repo_sets = []
+    seen_sets = {}
 
+    def _queue_repo(label):
+        if str(label) not in seen_repos:
+            seen_repos[str(label)] = True
+            repo_labels.append(label)
+
+    for target_label in [t for targets in ctx.cli_args.target for t in targets]:
+        target, _ = _configured_target(ctx, target_label, base_modifiers)
+        if target == None:
+            fail(
+                "Target {} is incompatible with the default platform and with both x86_64 and aarch64, so prepare cannot tell whether it's snapshottable".format(
+                    target_label
+                )
+            )
+        providers = ctx.analysis(target).providers()
+        if YumRepoSetInfo in providers:
+            if str(target_label) in seen_sets:
+                continue
+            seen_sets[str(target_label)] = True
+            repos_by_arch = _repo_set_membership(ctx, target_label, base_modifiers)
+            for labels in repos_by_arch.values():
+                for label in labels:
+                    _queue_repo(label)
+            repo_sets.append({
+                # Every set from one source package shares a BUCK file,
+                # mirroring the package it came from.
+                "buck_package": "{}/{}/BUCK".format(root.path, target.label.package),
+                "repos_by_arch": repos_by_arch,
+                "source_label": str(target_label),
+                "target_name": target.label.name,
+            })
+        elif SnapshottableInfo in providers:
+            _queue_repo(target_label)
+
+    for target_label in repo_labels:
         target, modifiers = _configured_target(ctx, target_label, base_modifiers)
         if target == None:
             fail(
@@ -115,8 +170,7 @@ def _prepare_impl(ctx: bxl.Context):
                     target_label
                 )
             )
-        analysis = ctx.analysis(target)
-        providers = analysis.providers()
+        providers = ctx.analysis(target).providers()
         if SnapshottableInfo not in providers:
             continue
         snapshottable = providers[SnapshottableInfo]
@@ -210,7 +264,27 @@ def _prepare_impl(ctx: bxl.Context):
         else:
             fail("Target {} is neither yum nor deb".format(target_label))
 
-    config_json = actions.write_json("snapshot_config.json", {"targets": targets_config})
+    # Now that every member has a snapshot location, name those in the
+    # sets. A member that didn't produce a target would leave the set
+    # dangling, so that's an error here rather than a broken BUCK file.
+    snapshot_labels = {tc["source_label"]: _snapshot_label(root, tc["buck_package"], tc["target_name"]) for tc in targets_config}
+    for repo_set in repo_sets:
+        for arch, labels in repo_set["repos_by_arch"].items():
+            missing = [label for label in labels if label not in snapshot_labels]
+            if missing:
+                fail(
+                    "Repo set {} names {} on {}, which didn't produce a snapshot target".format(
+                        repo_set["source_label"],
+                        ", ".join(missing),
+                        arch,
+                    )
+                )
+            repo_set["repos_by_arch"][arch] = sorted([snapshot_labels[label] for label in labels])
+
+    config_json = actions.write_json(
+        "snapshot_config.json",
+        {"repo_sets": repo_sets, "targets": targets_config},
+    )
 
     for tc in targets_config:
         if tc["kind"] == "yum":

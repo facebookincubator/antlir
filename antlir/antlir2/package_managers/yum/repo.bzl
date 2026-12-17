@@ -306,24 +306,26 @@ def repo(name, arches = None, **kwargs):
 
 YumRepoSetInfo = provider(
     fields = {
-        # Member repos keyed by target name.
-        "repos": dict[str, YumRepoInfo],
+        # Member repos keyed by target name. Dependencies rather than
+        # providers, since consumers need the labels too -- the
+        # snapshotter has to name every member it snapshots.
+        "repos": dict[str, Dependency],
     }
 )
 
 def _repo_set_impl(ctx: AnalysisContext) -> list[Provider]:
     repos = {}
 
-    def _add(name, info):
+    def _add(name, repo_dep: Dependency):
         if name in repos:
             fail("repo '{}' found twice in repo_set".format(name))
-        repos[name] = info
+        repos[name] = repo_dep
 
     for dep in ctx.attrs.repos:
-        _add(dep.label.name, dep[YumRepoInfo])
+        _add(dep.label.name, dep)
     for dep in ctx.attrs.repo_sets:
-        for name, info in dep[YumRepoSetInfo].repos.items():
-            _add(name, info)
+        for name, repo_dep in dep[YumRepoSetInfo].repos.items():
+            _add(name, repo_dep)
     return [
         DefaultInfo(),
         YumRepoSetInfo(repos = repos),
@@ -341,6 +343,11 @@ _repo_set = rule(
             attrs.dep(providers = [YumRepoInfo]),
             default = [],
             doc = "The `repo()` targets in this set.",
+        ),
+        "snapshot_source": attrs.option(
+            attrs.label(),
+            default = None,
+            doc = "The original target that defined this repo set snapshot",
         ),
     },
     doc = "Collect a set of repos into a single easy-to-use rule",

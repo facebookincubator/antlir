@@ -28,6 +28,7 @@ use super::buck_files;
 use super::buck_target::DebSuite;
 use super::buck_target::DescribedTarget;
 use super::buck_target::YumRepo;
+use super::buck_target::YumRepoSet;
 use super::buck_target::make_repomd_checksums;
 use super::progress;
 use super::storage::MissingPackageBehavior;
@@ -40,6 +41,45 @@ const BXL_TARGET: &str = "antlir//antlir/antlir2/package_managers/snapshot:snaps
 #[derive(Debug, Clone, Deserialize)]
 struct SnapshotConfig {
     targets: Vec<TargetConfig>,
+    /// Repo sets whose members are in `targets`, with membership
+    /// already rewritten to snapshot labels by prepare.
+    #[serde(default)]
+    repo_sets: Vec<RepoSetConfig>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct RepoSetConfig {
+    buck_package: PathBuf,
+    target_name: String,
+    source_label: String,
+    repos_by_arch: BTreeMap<String, Vec<String>>,
+}
+
+impl RepoSetConfig {
+    fn described_target(&self) -> Result<DescribedTarget> {
+        let label = |s: &str| {
+            buck_label::Label::new(s.to_owned())
+                .map_err(|e| anyhow::anyhow!("invalid label {s}: {e}"))
+        };
+        Ok(DescribedTarget {
+            package_path: self.buck_package.clone(),
+            target: Box::new(YumRepoSet {
+                name: self.target_name.clone(),
+                repos_by_arch: self
+                    .repos_by_arch
+                    .iter()
+                    .map(|(arch, repos)| {
+                        Ok((
+                            arch.clone(),
+                            repos.iter().map(|r| label(r)).collect::<Result<_>>()?,
+                        ))
+                    })
+                    .collect::<Result<_>>()?,
+                snapshot_source: Some(label(&self.source_label)?),
+                visibility: vec!["PUBLIC".to_owned()],
+            }),
+        })
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -238,12 +278,41 @@ impl Snapshot {
             }
         }
         if !config.targets.is_empty() && skipped.len() == config.targets.len() {
-            warn!(
-                "{}: entrypoint unchanged for {} target(s), skipping snapshot",
-                super::unchanged::SKIP_MARKER,
-                skipped.len()
+            // The repos didn't move, but a set still can: its membership
+            // comes from the live set, and it may not have been written
+            // at all yet. Only skip when the sets on disk already say
+            // exactly what this run would write.
+            let rendered = buck_files::render_all(
+                config
+                    .repo_sets
+                    .iter()
+                    .map(RepoSetConfig::described_target)
+                    .collect::<Result<_>>()?,
+            )
+            .context("failed to render repo set BUCK files")?;
+            let changed: BTreeMap<PathBuf, String> = rendered
+                .into_iter()
+                .filter(|(path, content)| {
+                    std::fs::read_to_string(project_root.join(path))
+                        .map(|existing| existing != *content)
+                        .unwrap_or(true)
+                })
+                .collect();
+            if changed.is_empty() {
+                warn!(
+                    "{}: entrypoint unchanged for {} target(s), skipping snapshot",
+                    super::unchanged::SKIP_MARKER,
+                    skipped.len()
+                );
+                return Err(SkippedNoChanges.into());
+            }
+            info!(
+                count = changed.len(),
+                "repos unchanged; writing repo sets whose membership moved"
             );
-            return Err(SkippedNoChanges.into());
+            return write_buck_files_concurrent(&project_root, changed)
+                .await
+                .context("failed to write repo set BUCK files");
         }
 
         let mut described = Vec::new();
@@ -332,6 +401,13 @@ impl Snapshot {
             }
         }
         overall_pb.finish_with_message("All targets snapshotted");
+        described.extend(
+            config
+                .repo_sets
+                .iter()
+                .map(RepoSetConfig::described_target)
+                .collect::<Result<Vec<_>>>()?,
+        );
 
         let rendered = buck_files::render_all(described).context("failed to render BUCK files")?;
         info!(count = rendered.len(), "writing BUCK files");

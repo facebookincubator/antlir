@@ -570,6 +570,96 @@ impl BuckTarget for DebSuite {
     }
 }
 
+/// A `repo_set()` target naming the snapshotted target of every member
+/// of a live repo set. Membership is kept per arch because that's how
+/// prepare read it: a set's `select()` can put a repo on one arch only,
+/// and the snapshot has to reproduce that rather than inferring it from
+/// each repo's own arches.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename = "repo_set")]
+pub struct YumRepoSet {
+    pub name: String,
+    /// Snapshot labels by arch (`x86_64`, `aarch64`). Rendered
+    /// manually as `repos`, so serde skips it.
+    #[serde(default, skip_serializing)]
+    pub repos_by_arch: BTreeMap<String, BTreeSet<Label>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_source: Option<Label>,
+    pub visibility: Vec<String>,
+}
+
+/// Render a snapshot set's `repos`: members every arch selected in the
+/// plain list, the rest in a per-arch `select()` tail. A set that only
+/// configured on one arch gets no plain list, and its `DEFAULT` branch
+/// is empty so the set still analyzes elsewhere.
+fn repos_starlark(
+    repos_by_arch: &BTreeMap<String, BTreeSet<Label>>,
+) -> Result<String, buck_targets::Error> {
+    let constraints = [
+        ("x86_64", "ovr_config//cpu:x86_64"),
+        ("aarch64", "ovr_config//cpu:arm64"),
+    ];
+    let common: BTreeSet<Label> = match (repos_by_arch.get("x86_64"), repos_by_arch.get("aarch64"))
+    {
+        (Some(x86), Some(arm)) => x86.intersection(arm).cloned().collect(),
+        _ => BTreeSet::new(),
+    };
+    let mut branches: BTreeMap<Label, Vec<Label>> = BTreeMap::new();
+    for (arch, constraint) in constraints {
+        if let Some(repos) = repos_by_arch.get(arch) {
+            branches.insert(
+                Label::new(constraint).expect("valid constraint"),
+                repos.difference(&common).cloned().collect(),
+            );
+        }
+    }
+    let mut parts = Vec::new();
+    if !common.is_empty() {
+        parts.push(buck_targets::serde_starlark::to_string(
+            &common.into_iter().collect::<Vec<_>>(),
+        )?);
+    }
+    if branches.values().any(|repos| !repos.is_empty()) || parts.is_empty() {
+        parts.push(buck_targets::serde_starlark::to_string(
+            &Select::other_with_default(branches, Vec::<Label>::new()),
+        )?);
+    }
+    Ok(parts.join(" + "))
+}
+
+impl buck_targets::ToStarlark for YumRepoSet {
+    fn to_starlark(&self) -> Result<String, buck_targets::Error> {
+        let rendered = buck_targets::serde_starlark::to_string(self)?;
+        let body = rendered.trim_end();
+        let Some(body) = body.strip_suffix(')') else {
+            return Ok(rendered);
+        };
+        Ok(format!(
+            "{body}    repos = {},\n)\n",
+            indent_members_expr(&repos_starlark(&self.repos_by_arch)?)
+        ))
+    }
+}
+
+#[typetag::serde(name = "repo_set")]
+impl BuckTarget for YumRepoSet {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn loads(&self) -> Vec<Load> {
+        vec![
+            Load::builder()
+                .bzl(
+                    Label::new("antlir//antlir/antlir2/package_managers/yum:repo.bzl")
+                        .expect("valid label"),
+                )
+                .symbol("repo_set")
+                .build(),
+        ]
+    }
+}
+
 /// A single buck target paired with the file it should be written to. This
 /// replaces the old `BuckTargetDescriptor` which carried a raw starlark
 /// snippet.
@@ -1325,6 +1415,78 @@ mod tests {
             expand_for_test(&groups, &YUM_ARCH_NAMES, "aarch64"),
             members.keys().cloned().collect::<BTreeSet<_>>(),
             "expansion still complete"
+        );
+    }
+
+    #[test]
+    fn repo_set_renders_snapshotted_members_per_arch() {
+        let label = |name: &str| {
+            Label::new(format!(
+                "fbcode//bot_generated/antlir/snapshot/yum/{name}:{name}"
+            ))
+            .expect("valid label")
+        };
+        let set = YumRepoSet {
+            name: "acme10-extra".to_owned(),
+            repos_by_arch: BTreeMap::from([
+                (
+                    "x86_64".to_owned(),
+                    BTreeSet::from([label("shared"), label("x86-only")]),
+                ),
+                (
+                    "aarch64".to_owned(),
+                    BTreeSet::from([label("shared"), label("arm-only")]),
+                ),
+            ]),
+            snapshot_source: Some(
+                Label::new("fbcode//example/repo_sets:acme10-extra").expect("valid label"),
+            ),
+            visibility: vec!["PUBLIC".to_owned()],
+        };
+        let starlark = set.to_starlark().expect("renders");
+        assert!(
+            starlark.starts_with("repo_set(\n"),
+            "renders as the rule: {starlark}"
+        );
+        assert_eq!(
+            starlark.matches("yum/shared:shared").count(),
+            1,
+            "a member every arch selected belongs in the plain list: {starlark}"
+        );
+        for expected in [
+            "ovr_config//cpu:x86_64",
+            "ovr_config//cpu:arm64",
+            "yum/x86-only:x86-only",
+            "yum/arm-only:arm-only",
+            "snapshot_source = \"fbcode//example/repo_sets:acme10-extra\"",
+        ] {
+            assert!(
+                starlark.contains(expected),
+                "missing {expected}: {starlark}"
+            );
+        }
+    }
+
+    #[test]
+    fn repo_set_on_one_arch_analyzes_elsewhere() {
+        let set = YumRepoSet {
+            name: "arm-only".to_owned(),
+            repos_by_arch: BTreeMap::from([(
+                "aarch64".to_owned(),
+                BTreeSet::from([Label::new("fbcode//bot_generated/antlir/snapshot/yum/a:a")
+                    .expect("valid label")]),
+            )]),
+            snapshot_source: None,
+            visibility: vec!["PUBLIC".to_owned()],
+        };
+        let starlark = set.to_starlark().expect("renders");
+        assert!(
+            starlark.contains("DEFAULT"),
+            "an empty default keeps the set analyzable off arm64: {starlark}"
+        );
+        assert!(
+            !starlark.contains("x86_64"),
+            "no branch claims repos that arch didn't select: {starlark}"
         );
     }
 
