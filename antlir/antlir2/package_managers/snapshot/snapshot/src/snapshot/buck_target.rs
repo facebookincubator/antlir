@@ -165,9 +165,18 @@ fn cpu_constraint(arch: &str) -> Option<Label> {
     }
 }
 
-/// Group member stems by shared name prefix, or `None` when the
-/// members cannot be represented this way (the caller then falls back
-/// to the plain `members` list).
+/// Members split by whether the compressed form can represent them.
+#[derive(Debug, PartialEq, Eq)]
+struct CompressedMembers {
+    groups: BTreeMap<String, Vec<String>>,
+    /// Full NEVRAs the letters can't name, which stay in the plain
+    /// `members` list the rules merge with the compressed form.
+    plain: BTreeMap<String, String>,
+}
+
+/// Group member stems by shared name prefix, or `None` when no member
+/// can be represented this way (the caller then falls back to the
+/// plain `members` list).
 ///
 /// A *stem* is a NEVRA without its `_{arch}` suffix. The result maps a
 /// shared prefix to the stem remainders under it, one entry per stem
@@ -192,17 +201,20 @@ fn cpu_constraint(arch: &str) -> Option<Label> {
 /// `//antlir/antlir2/package_managers/snapshot:members.bzl`; keep the
 /// two in sync.
 ///
-/// Compression applies whenever the members are representable (any
+/// Compression applies to every member it can represent (any
 /// combination of the canonical arches, single-arch included);
 /// `render_target` only picks it when it renders smaller than the
-/// plain list, so tiny member sets keep the plain form. Members that
-/// cannot be represented (non-canonical arch spelling, separator in
-/// a stem) keep the plain rendering.
+/// plain list, so tiny member sets keep the plain form. A member that
+/// cannot be represented -- a stray i386 package in an x86_64 repo, a
+/// separator in a stem -- stays plain on its own. Rejecting the whole
+/// repo for a handful of those once left tens of thousands of members
+/// uncompressed.
 fn compress_members(
     members: &BTreeMap<String, String>,
     arch_names: &MemberArchNames,
-) -> Option<BTreeMap<String, Vec<String>>> {
+) -> Option<CompressedMembers> {
     let mut stem_masks: BTreeMap<String, u8> = BTreeMap::new();
+    let mut plain: BTreeMap<String, String> = BTreeMap::new();
     for (nevra, arch) in members {
         let bit = if arch == arch_names.independent {
             1
@@ -211,13 +223,20 @@ fn compress_members(
         } else if arch == arch_names.arm {
             4
         } else {
-            return None;
+            plain.insert(nevra.clone(), arch.clone());
+            continue;
         };
-        let stem = nevra.strip_suffix(&format!("_{arch}"))?;
-        if !stem.is_ascii() || stem.contains('|') {
-            return None;
-        }
+        let Some(stem) = nevra
+            .strip_suffix(&format!("_{arch}"))
+            .filter(|stem| stem.is_ascii() && !stem.contains('|'))
+        else {
+            plain.insert(nevra.clone(), arch.clone());
+            continue;
+        };
         *stem_masks.entry(stem.to_owned()).or_default() |= bit;
+    }
+    if stem_masks.is_empty() {
+        return None;
     }
 
     // Count how many stems share each candidate prefix.
@@ -287,7 +306,7 @@ fn compress_members(
             .or_default()
             .push(format!("{}|{arches}", &stem[prefix.len()..]));
     }
-    Some(groups)
+    Some(CompressedMembers { groups, plain })
 }
 
 /// Every candidate group prefix for a stem, shortest first: each
@@ -335,15 +354,16 @@ fn stem_prefixes(stem: &str) -> Vec<&str> {
 fn members_compressed_starlark(
     members: &BTreeMap<String, String>,
     arch_names: &MemberArchNames,
-) -> Result<Option<String>, buck_targets::Error> {
-    let Some(groups) = compress_members(members, arch_names) else {
+) -> Result<Option<(String, BTreeMap<String, String>)>, buck_targets::Error> {
+    let Some(compressed) = compress_members(members, arch_names) else {
         return Ok(None);
     };
-    Ok(Some(
-        buck_targets::serde_starlark::to_string(&groups)?
+    Ok(Some((
+        buck_targets::serde_starlark::to_string(&compressed.groups)?
             .trim_end()
             .to_owned(),
-    ))
+        compressed.plain,
+    )))
 }
 
 /// Render the `members` attr value as `[...] + select({...})`:
@@ -452,16 +472,35 @@ fn render_target<T: Serialize>(
     if members.is_empty() && extra_attrs.is_empty() {
         return Ok(rendered);
     }
-    let members_attr = if members.is_empty() {
-        None
+    let members_attrs: Vec<(&str, String)> = if members.is_empty() {
+        Vec::new()
     } else {
         let plain = members_starlark(members)?;
-        let compressed = members_compressed_starlark(members, arch_names)?;
+        // The compressed form brings its unrepresentable members along
+        // as a plain list, so the size comparison has to count both.
+        let compressed = members_compressed_starlark(members, arch_names)?
+            .map(
+                |(groups, leftover)| -> Result<Vec<(&str, String)>, buck_targets::Error> {
+                    let mut attrs = Vec::new();
+                    if let Some(plain) = members_starlark(&leftover)? {
+                        attrs.push(("members", plain));
+                    }
+                    attrs.push(("members_compressed", groups));
+                    Ok(attrs)
+                },
+            )
+            .transpose()?;
+        let rendered_len = |attrs: &[(&str, String)]| {
+            attrs
+                .iter()
+                .map(|(attr, expr)| attr.len() + expr.len())
+                .sum::<usize>()
+        };
         match (plain, compressed) {
-            (Some(p), Some(c)) if c.len() < p.len() => Some(("members_compressed", c)),
-            (Some(p), _) => Some(("members", p)),
-            (None, Some(c)) => Some(("members_compressed", c)),
-            (None, None) => None,
+            (Some(p), Some(c)) if rendered_len(&c) < p.len() => c,
+            (Some(p), _) => vec![("members", p)],
+            (None, Some(c)) => c,
+            (None, None) => Vec::new(),
         }
     };
     let body = rendered.trim_end();
@@ -469,8 +508,8 @@ fn render_target<T: Serialize>(
         return Ok(rendered);
     };
     let mut out = String::from(body);
-    if let Some((attr, expr)) = members_attr {
-        out.push_str(&format!("    {attr} = {},\n", indent_members_expr(&expr)));
+    for (attr, expr) in &members_attrs {
+        out.push_str(&format!("    {attr} = {},\n", indent_members_expr(expr)));
     }
     out.push_str(&extra_attrs);
     out.push_str(")\n");
@@ -1084,7 +1123,9 @@ mod tests {
             !starlark.contains("bash_5.2-5_amd64"),
             "full nevras should not appear: {starlark}"
         );
-        let groups = compress_members(&suite.members, &DEB_ARCH_NAMES).expect("compressible");
+        let groups = compress_members(&suite.members, &DEB_ARCH_NAMES)
+            .expect("compressible")
+            .groups;
         for (current, arches) in [
             ("amd64", &["all", "amd64"][..]),
             ("arm64", &["all", "arm64"][..]),
@@ -1146,7 +1187,9 @@ mod tests {
             starlark.ends_with("    },\n)\n"),
             "compressed dict and target closing indentation: {starlark}"
         );
-        let groups = compress_members(&repo.members, &YUM_ARCH_NAMES).expect("compressible");
+        let groups = compress_members(&repo.members, &YUM_ARCH_NAMES)
+            .expect("compressible")
+            .groups;
         assert_eq!(
             expand_for_test(&groups, &YUM_ARCH_NAMES, "x86_64"),
             repo.members
@@ -1167,7 +1210,9 @@ mod tests {
             ("bash_5.2-5_aarch64".to_owned(), "aarch64".to_owned()),
             ("onlyarm_1.0-1_aarch64".to_owned(), "aarch64".to_owned()),
         ]);
-        let groups = compress_members(&members, &YUM_ARCH_NAMES).expect("compressible");
+        let groups = compress_members(&members, &YUM_ARCH_NAMES)
+            .expect("compressible")
+            .groups;
         // The stem shared by both binary arches is stored once.
         assert_eq!(
             groups.values().map(Vec::len).sum::<usize>(),
@@ -1203,7 +1248,9 @@ mod tests {
             }
         }
         members.insert("zz-data_1.0-1_all".to_owned(), "all".to_owned());
-        let groups = compress_members(&members, &DEB_ARCH_NAMES).expect("compressible");
+        let groups = compress_members(&members, &DEB_ARCH_NAMES)
+            .expect("compressible")
+            .groups;
         let family = groups
             .get("asterisk-core-sounds-en-")
             .expect("family group should exist");
@@ -1239,9 +1286,9 @@ mod tests {
             .expect("renders")
             .expect("compressed");
         assert!(
-            compressed.len() < plain.len(),
+            compressed.0.len() < plain.len(),
             "compressed {} should beat plain {}",
-            compressed.len(),
+            compressed.0.len(),
             plain.len()
         );
     }
@@ -1260,7 +1307,9 @@ mod tests {
                 "amd64".to_owned(),
             );
         }
-        let groups = compress_members(&members, &DEB_ARCH_NAMES).expect("compressible");
+        let groups = compress_members(&members, &DEB_ARCH_NAMES)
+            .expect("compressible")
+            .groups;
         assert!(
             !groups.contains_key("arctica-"),
             "single-entry group should be dissolved: {groups:?}"
@@ -1310,7 +1359,9 @@ mod tests {
                 "aarch64".to_owned(),
             );
         }
-        let groups = compress_members(&members, &YUM_ARCH_NAMES).expect("compressible");
+        let groups = compress_members(&members, &YUM_ARCH_NAMES)
+            .expect("compressible")
+            .groups;
         for prefix in [
             "wobble_0:",
             "acme-widget_0:",
@@ -1396,7 +1447,9 @@ mod tests {
                 "aarch64".to_owned(),
             );
         }
-        let groups = compress_members(&members, &YUM_ARCH_NAMES).expect("compressible");
+        let groups = compress_members(&members, &YUM_ARCH_NAMES)
+            .expect("compressible")
+            .groups;
         assert!(
             !groups.contains_key("acme-cloud-"),
             "the leftovers alone don't make a group: {:?}",
@@ -1500,7 +1553,9 @@ mod tests {
             ("bash_5.2-5_amd64".to_owned(), "amd64".to_owned()),
             ("data_1.0_all".to_owned(), "all".to_owned()),
         ]);
-        let groups = compress_members(&single, &DEB_ARCH_NAMES).expect("compressible");
+        let groups = compress_members(&single, &DEB_ARCH_NAMES)
+            .expect("compressible")
+            .groups;
         assert_eq!(
             expand_for_test(&groups, &DEB_ARCH_NAMES, "amd64"),
             single.keys().cloned().collect::<BTreeSet<_>>(),
@@ -1511,20 +1566,54 @@ mod tests {
             BTreeSet::from(["data_1.0_all".to_owned()]),
             "other arch sees only arch-independent members"
         );
-        // Non-canonical arch spelling (`any` is arch-independent but not
-        // the canonical `all` a deb decoder would emit).
-        let any_arch = BTreeMap::from([
-            ("bash_5.2-5_amd64".to_owned(), "amd64".to_owned()),
-            ("bash_5.2-5_arm64".to_owned(), "arm64".to_owned()),
-            ("data_1.0_any".to_owned(), "any".to_owned()),
-        ]);
-        assert_eq!(compress_members(&any_arch, &DEB_ARCH_NAMES), None);
-        // Separator character in a stem.
-        let separator = BTreeMap::from([
-            ("ba|sh_5.2-5_amd64".to_owned(), "amd64".to_owned()),
-            ("ba|sh_5.2-5_arm64".to_owned(), "arm64".to_owned()),
-        ]);
-        assert_eq!(compress_members(&separator, &DEB_ARCH_NAMES), None);
+        // A member the letters can't name stays plain on its own, rather
+        // than taking the whole repo down with it. An x86_64 repo with a
+        // few stray i386 packages is the real case; `any` is the same
+        // shape, since it isn't the canonical `all` a deb decoder emits.
+        let mut mixed = BTreeMap::new();
+        for i in 0..20 {
+            mixed.insert(format!("acme-widget_0:{i}-1_x86_64"), "x86_64".to_owned());
+        }
+        mixed.insert("acme-legacy_0:1-1_i386".to_owned(), "i386".to_owned());
+        mixed.insert("acme-older_0:1-1_i686".to_owned(), "i686".to_owned());
+        mixed.insert("ba|sh_0:1-1_x86_64".to_owned(), "x86_64".to_owned());
+        let compressed = compress_members(&mixed, &YUM_ARCH_NAMES).expect("mostly compressible");
+        assert_eq!(
+            compressed.groups.get("acme-widget_0:").map(Vec::len),
+            Some(20),
+            "the ordinary members still group under their package"
+        );
+        assert_eq!(
+            compressed.plain.keys().collect::<Vec<_>>(),
+            [
+                "acme-legacy_0:1-1_i386",
+                "acme-older_0:1-1_i686",
+                "ba|sh_0:1-1_x86_64",
+            ],
+            "only the unrepresentable members stay plain"
+        );
+        let repo = YumRepo {
+            name: "acme".to_owned(),
+            arches: vec!["x86_64".to_owned()],
+            baseurl: "https://example.com/{arch}/".to_owned(),
+            members: mixed,
+            package_aliases_subtargets: BTreeSet::new(),
+            repomd_checksums: RepomdChecksums::Single(Checksums::new_sha256(hex!(
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            ))),
+            snapshot_source: None,
+            snapshot_settings: settings(),
+            visibility: vec!["PUBLIC".to_owned()],
+            attrs: BTreeMap::new(),
+        };
+        let starlark = repo.to_starlark().expect("renders");
+        assert!(
+            starlark.contains("members_compressed = {")
+                && starlark.contains("\"acme-legacy_0:1-1_i386\""),
+            "both forms render together: {starlark}"
+        );
+        // Nothing representable at all still means no compressed form.
+        assert_eq!(compress_members(&compressed.plain, &YUM_ARCH_NAMES), None);
     }
 
     #[test]
