@@ -78,6 +78,20 @@ def _require_settings(snapshottable, target_label):
         fail("Target {} missing snapshot_settings with a storage config".format(target_label))
     return settings
 
+def _configured_target(ctx: bxl.Context, label, base_modifiers):
+    # `ctx.configured_targets` returns None when a singular target is
+    # incompatible with the configuration, which single-arch repos are
+    # under the default platform. That configuration comes first so
+    # arch-dependent `select()`s keep resolving as they do today, then
+    # each cpu in turn. Returns the modifiers it settled on alongside
+    # the target, since a previous snapshot only counts as the same
+    # snapshot under the configuration that produced the new one.
+    for modifiers in [base_modifiers] + [base_modifiers + [arch_to_platform(arch)] for arch in ("x86_64", "aarch64")]:
+        target = ctx.configured_targets(label, modifiers = modifiers)
+        if target != None:
+            return target, modifiers
+    return None, base_modifiers
+
 def _prepare_impl(ctx: bxl.Context):
     bxl_actions = ctx.bxl_actions()
     actions = bxl_actions.actions
@@ -94,7 +108,13 @@ def _prepare_impl(ctx: bxl.Context):
         # we need to handle yum arch modifier carefully.
         base_modifiers = [m for m in ctx.modifiers if "cpu:" not in m]
 
-        target = ctx.configured_targets(target_label, modifiers = base_modifiers)
+        target, modifiers = _configured_target(ctx, target_label, base_modifiers)
+        if target == None:
+            fail(
+                "Target {} is incompatible with the default platform and with both x86_64 and aarch64, so prepare cannot tell whether it's snapshottable".format(
+                    target_label
+                )
+            )
         analysis = ctx.analysis(target)
         providers = analysis.providers()
         if SnapshottableInfo not in providers:
@@ -116,17 +136,23 @@ def _prepare_impl(ctx: bxl.Context):
                     target_label,
                     modifiers = base_modifiers + [modifier],
                 )
+                if arch_target == None:
+                    fail("Target {} lists {} in its arches but is incompatible with that configuration".format(target_label, arch_name))
                 arch_snap = ctx.analysis(arch_target).providers()[SnapshottableInfo]
                 # Cheap unchanged check: read only the previous target's
                 # entrypoint checksums from its provider - never build its
                 # metadata tree. With --rewrite-unchanged, skip even that.
+                # A repo that has gained an arch since its last snapshot
+                # has no previous target under that arch, so it simply
+                # snapshots again.
                 previous_repomd_checksums = None
                 if has_previous and not rewrite_unchanged:
                     previous_target = ctx.configured_targets(
                         snapshot_label,
                         modifiers = base_modifiers + [modifier],
                     )
-                    previous_repomd_checksums = ctx.analysis(previous_target).providers()[YumRepoInfo].repomd_checksums or None
+                    if previous_target != None:
+                        previous_repomd_checksums = ctx.analysis(previous_target).providers()[YumRepoInfo].repomd_checksums or None
                 arches.append({
                     "arch": arch_name,
                     "arch_modifier": modifier,
@@ -158,9 +184,10 @@ def _prepare_impl(ctx: bxl.Context):
             if has_previous and not rewrite_unchanged:
                 previous_target = ctx.configured_targets(
                     snapshot_label,
-                    modifiers = base_modifiers,
+                    modifiers = modifiers,
                 )
-                previous_inrelease_checksums = ctx.analysis(previous_target).providers()[DebSuiteInfo].inrelease_checksums or None
+                if previous_target != None:
+                    previous_inrelease_checksums = ctx.analysis(previous_target).providers()[DebSuiteInfo].inrelease_checksums or None
 
             targets_config.append({
                 "architectures": snapshottable.arches,
