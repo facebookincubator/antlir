@@ -344,7 +344,7 @@ _suite = rule(
         "snapshot_settings": attrs.option(
             attrs.dict(attrs.string(), attrs.any()),
             default = None,
-            doc = 'Snapshot config for `snapshot run-all`: `{"storage": {"type": "manifold", "bucket": "...", "api_key": "..."}}`.',
+            doc = 'Snapshot config for `snapshot run-all`: `{"storage": {"type": "manifold", "bucket": "...", "api_key": "..."}, "missing_package_behavior": "fail"}`. `missing_package_behavior` is `"fail"` (default) or `"ignore"` (drop packages whose upstream files no longer exist instead of failing).',
         ),
         "snapshot_source": attrs.option(
             attrs.label(),

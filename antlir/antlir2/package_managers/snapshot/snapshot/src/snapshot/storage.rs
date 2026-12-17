@@ -92,10 +92,11 @@ pub(crate) trait Storage: Send + Sync {
     /// Try to copy the blob for `filename` into the flat namespace.
     /// Callers always invoke this and download only on `Ok(None)`, which
     /// means no fast-copy source is configured at all. When a source
-    /// *is* configured but the copy fails (including a missing source
-    /// object), that is a hard error: the configuration promises every
-    /// blob is copyable, and a silent download would mask a broken
-    /// pattern. On
+    /// *is* configured but the copy fails, that is a hard error: the
+    /// configuration promises every blob is copyable, and a silent
+    /// download would mask a broken pattern. A missing source object is
+    /// reported as [`MissingUpstreamFile`] instead, so the caller can
+    /// apply its [`MissingPackageBehavior`]. On
     /// `Ok(Some(_))` the flat object holds the bytes described by
     /// `checksums`; backends whose copy primitive cannot hash the bytes
     /// (Manifold `copyObj` included) trust the configured source to name
@@ -254,9 +255,92 @@ impl StorageConfig {
         }
     }
 }
+
+/// What to do when a package listed in the repo metadata cannot be
+/// fetched because the upstream file no longer exists (the repo pruned
+/// it after publishing metadata that still lists it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum MissingPackageBehavior {
+    /// Any unfetchable package fails the snapshot.
+    #[default]
+    Fail,
+    /// Packages whose upstream files are gone are dropped from the
+    /// snapshot (excluded from the tree and the generated members).
+    /// Every other failure still fails the snapshot.
+    Ignore,
+}
+
+impl MissingPackageBehavior {
+    pub(crate) fn is_fail(&self) -> bool {
+        matches!(self, Self::Fail)
+    }
+}
+
 /// Per-target snapshot configuration, from a rule's `snapshot_settings`
-/// attr (`{"storage": {...}}`).
+/// attr (`{"storage": {...}, "missing_package_behavior": "ignore"}`).
 #[derive(Debug, Clone, Deserialize)]
 pub(crate) struct SnapshotSettings {
     pub storage: StorageConfig,
+    #[serde(default)]
+    pub missing_package_behavior: MissingPackageBehavior,
+}
+
+/// A package's bytes could not be fetched because the source no longer
+/// has them: an HTTP 404 from the mirror, or a fast-copy source object
+/// that does not exist. Producers raise this typed error at the point
+/// of failure so callers classify it by type, never by message text.
+#[derive(Debug, thiserror::Error)]
+#[error("upstream package file no longer exists: {0}")]
+pub(crate) struct MissingUpstreamFile(pub String);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn settings_json(extra: serde_json::Value) -> serde_json::Value {
+        let mut json = serde_json::json!({
+            "storage": {"type": "manifold", "bucket": "b", "api_key": "k"}
+        });
+        json.as_object_mut()
+            .expect("object")
+            .extend(extra.as_object().expect("object").clone());
+        json
+    }
+
+    #[test]
+    fn settings_default_missing_behavior_is_fail() {
+        let settings: SnapshotSettings =
+            serde_json::from_value(settings_json(serde_json::json!({})))
+                .expect("settings without behavior parse");
+        assert_eq!(
+            settings.missing_package_behavior,
+            MissingPackageBehavior::Fail,
+            "absent behavior defaults to fail"
+        );
+    }
+
+    #[test]
+    fn missing_behavior_serde_is_kebab_case() {
+        let settings: SnapshotSettings = serde_json::from_value(settings_json(
+            serde_json::json!({"missing_package_behavior": "ignore"}),
+        ))
+        .expect("settings with ignore parse");
+        assert_eq!(
+            settings.missing_package_behavior,
+            MissingPackageBehavior::Ignore
+        );
+        assert_eq!(
+            serde_json::to_value(MissingPackageBehavior::Ignore).expect("serializes"),
+            serde_json::json!("ignore")
+        );
+        assert_eq!(
+            serde_json::to_value(MissingPackageBehavior::Fail).expect("serializes"),
+            serde_json::json!("fail")
+        );
+        serde_json::from_value::<SnapshotSettings>(settings_json(
+            serde_json::json!({"missing_package_behavior": "drop"}),
+        ))
+        .expect_err("unknown behavior is rejected");
+    }
 }

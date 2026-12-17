@@ -41,6 +41,8 @@ use super::blob_status::Entry;
 use super::progress;
 use super::storage::BlobStatus;
 use super::storage::MAX_CONCURRENT_SYMLINK;
+use super::storage::MissingPackageBehavior;
+use super::storage::MissingUpstreamFile;
 use super::storage::Storage;
 use super::storage::StorageConfig;
 use super::storage::UrlWithChecksums;
@@ -316,6 +318,12 @@ impl Downloader {
         if response.status() == StatusCode::RANGE_NOT_SATISFIABLE {
             dst.reset().await?;
             bail!("{url} rejected a range request at offset {resume_from}");
+        }
+
+        // Typed, so callers can tell "the upstream file is gone" apart
+        // from transient mirror failures without reading message text.
+        if response.status() == StatusCode::NOT_FOUND {
+            return Err(MissingUpstreamFile(url.to_owned()).into());
         }
 
         let response = response
@@ -598,12 +606,13 @@ impl Packages {
             .into_iter()
             .flat_map(JsonFile::into_inner)
             .collect();
-        let out = snapshot_packages(
+        let (out, _dropped) = snapshot_packages(
             storage,
             blob_status,
             &all_entries,
             &self.base_url,
             self.concurrency,
+            MissingPackageBehavior::Fail,
         )
         .await?;
         let mut outfile = BufWriter::new(stdio_path::create(&self.out)?);
@@ -672,7 +681,8 @@ pub(crate) async fn snapshot_packages(
     all_entries: &[Entry],
     base_url: &str,
     concurrency: usize,
-) -> Result<Out> {
+    missing_package_behavior: MissingPackageBehavior,
+) -> Result<(Out, std::collections::BTreeSet<String>)> {
     let settings = PackageDownloadSettings {
         concurrency,
         ..PackageDownloadSettings::default()
@@ -747,7 +757,7 @@ pub(crate) async fn snapshot_packages(
         outcome.failed = retried.failed;
     }
 
-    report_failures(outcome.failed, total)?;
+    let dropped = partition_failures(outcome.failed, total, missing_package_behavior)?;
 
     let mut files = BTreeMap::new();
     let mut checksums = BTreeMap::new();
@@ -757,20 +767,26 @@ pub(crate) async fn snapshot_packages(
         files.insert(key, url);
     }
 
-    // (Re)create tree symlinks for every known blob so the tree namespace
-    // is complete and has a fresh TTL. Every entry is guaranteed to have a flat
-    // object behind it: `report_failures` above bails unless all of them landed.
-    info!("symlinking {} blobs into tree namespace", all_entries.len());
+    // (Re)create tree symlinks for every preserved blob so the tree
+    // namespace is complete and has a fresh TTL. Every preserved entry
+    // is guaranteed to have a flat object behind it: dropped entries
+    // (whose upstream files no longer exist) are excluded here and
+    // from the generated members.
+    let preserved: Vec<&Entry> = all_entries
+        .iter()
+        .filter(|e| !dropped.contains(&e.filename))
+        .collect();
+    info!("symlinking {} blobs into tree namespace", preserved.len());
 
     // Pre-create parent directories in bulk with bounded concurrency
-    let tree_keys_for_dirs: Vec<String> = all_entries.iter().map(|e| e.filename.clone()).collect();
+    let tree_keys_for_dirs: Vec<String> = preserved.iter().map(|e| e.filename.clone()).collect();
     storage
         .ensure_tree_dirs(&tree_keys_for_dirs)
         .await
         .context("failed to pre-create tree parent directories")?;
 
-    let symlink_pb = progress::bar(all_entries.len(), "Linking packages into tree");
-    stream::iter(all_entries.iter().map(|entry| {
+    let symlink_pb = progress::bar(preserved.len(), "Linking packages into tree");
+    stream::iter(preserved.into_iter().map(|entry| {
         let storage = Arc::clone(&storage);
         let pb = symlink_pb.clone();
         async move {
@@ -787,20 +803,36 @@ pub(crate) async fn snapshot_packages(
     .await?;
     symlink_pb.finish_with_message("Linked packages");
 
-    Ok(Out { files, checksums })
+    Ok((Out { files, checksums }, dropped))
 }
 
-/// Report every package the mirror could not serve, then fail.
-///
-/// A snapshot with holes in it is not a snapshot: the missing packages would
-/// only surface much later, as an inscrutable failure at image build time. The
-/// run has still made progress — everything that did download is durable in the
-/// content-addressed flat namespace — so re-running retries just these.
-fn report_failures(failures: Vec<(Entry, anyhow::Error)>, total: usize) -> Result<()> {
-    if failures.is_empty() {
-        return Ok(());
-    }
+/// Whether a download failure means the upstream file no longer
+/// exists (the repo pruned it after publishing repodata that still
+/// lists it), as opposed to a failure worth failing the snapshot
+/// over (congestion, corruption, checksum mismatches). Producers
+/// raise [`MissingUpstreamFile`] at the point of failure, so this
+/// classifies by error type anywhere in the chain (retry context
+/// included), never by message text.
+fn is_missing_upstream(error: &anyhow::Error) -> bool {
+    error
+        .chain()
+        .any(|cause| cause.downcast_ref::<MissingUpstreamFile>().is_some())
+}
 
+/// Partition download failures according to `behavior`. Under
+/// [`MissingPackageBehavior::Ignore`], packages whose upstream files
+/// are gone are dropped (excluded from the generated members with a
+/// warning) and every other failure is fatal. Under
+/// [`MissingPackageBehavior::Fail`] every failure is fatal: a
+/// snapshot with unexplained holes is not a snapshot. Returns the
+/// dropped filenames. Everything that did download is durable in
+/// the flat namespace either way, so re-running retries just the
+/// failures.
+fn partition_failures(
+    failures: Vec<(Entry, anyhow::Error)>,
+    total: usize,
+    behavior: MissingPackageBehavior,
+) -> Result<std::collections::BTreeSet<String>> {
     let mut shown = Vec::new();
     for (entry, e) in failures.iter().take(MAX_REPORTED_FAILURES) {
         error!(
@@ -808,18 +840,38 @@ fn report_failures(failures: Vec<(Entry, anyhow::Error)>, total: usize) -> Resul
             error = format!("{e:#}"),
             "package download failed"
         );
-        shown.push(entry.filename.as_str());
+        shown.push(entry.filename.clone());
     }
 
-    let count = failures.len();
-    let mut names = shown.join(", ");
-    if count > shown.len() {
-        names.push_str(&format!(", and {} more", count - shown.len()));
+    let failure_count = failures.len();
+    let (dropped, fatal): (Vec<_>, Vec<_>) = match behavior {
+        MissingPackageBehavior::Fail => (Vec::new(), failures),
+        MissingPackageBehavior::Ignore => failures
+            .into_iter()
+            .partition(|(_, e)| is_missing_upstream(e)),
+    };
+    if !fatal.is_empty() {
+        let count = fatal.len();
+        let mut names = shown.join(", ");
+        if failure_count > shown.len() {
+            names.push_str(&format!(", and {} more", failure_count - shown.len()));
+        }
+        bail!(
+            "{count} of {total} packages could not be downloaded; re-run to retry just these: {names}"
+        )
     }
-
-    bail!(
-        "{count} of {total} packages could not be downloaded; re-run to retry just these: {names}"
-    )
+    if !dropped.is_empty() {
+        warn!(
+            count = dropped.len(),
+            total,
+            "dropping packages whose upstream files no longer exist; \
+             they will be absent from the generated members"
+        );
+    }
+    Ok(dropped
+        .into_iter()
+        .map(|(entry, _)| entry.filename)
+        .collect())
 }
 
 #[cfg(test)]
@@ -1318,13 +1370,16 @@ mod tests {
 
     #[test]
     fn no_failures_is_never_an_error() {
-        report_failures(Vec::new(), 10).expect("an empty failure list is always fine");
+        for behavior in [MissingPackageBehavior::Fail, MissingPackageBehavior::Ignore] {
+            let dropped = partition_failures(Vec::new(), 10, behavior).expect("no failures");
+            assert!(dropped.is_empty(), "nothing dropped: {dropped:?}");
+        }
     }
 
     #[test]
     fn any_failure_fails_the_snapshot() {
         let failures = vec![(entry("pool/a.deb"), anyhow::anyhow!("timed out"))];
-        let err = report_failures(failures, 10)
+        let err = partition_failures(failures, 10, MissingPackageBehavior::Fail)
             .expect_err("a package the mirror could not serve must fail the snapshot");
         let msg = format!("{err:#}");
         assert!(
@@ -1338,6 +1393,74 @@ mod tests {
     }
 
     #[test]
+    fn missing_upstream_packages_are_dropped_not_fatal() {
+        let failures = vec![
+            (
+                entry("Packages/gone-1.0.x86_64.rpm"),
+                anyhow::Error::from(MissingUpstreamFile(
+                    "tree/x/Packages/gone-1.0.x86_64.rpm".to_owned(),
+                )),
+            ),
+            (
+                entry("Packages/gone2-1.0.x86_64.rpm"),
+                // Retry context on top of the typed error must not hide it.
+                anyhow::Error::from(MissingUpstreamFile(
+                    "https://mirror.example/Packages/gone2-1.0.x86_64.rpm".to_owned(),
+                ))
+                .context("gave up after 5 attempts"),
+            ),
+        ];
+        let dropped = partition_failures(failures, 10, MissingPackageBehavior::Ignore)
+            .expect("missing upstream files are tolerated");
+        assert_eq!(
+            dropped,
+            std::collections::BTreeSet::from([
+                "Packages/gone-1.0.x86_64.rpm".to_owned(),
+                "Packages/gone2-1.0.x86_64.rpm".to_owned(),
+            ])
+        );
+
+        // Message text alone never classifies a failure as missing: an
+        // untyped error that merely mentions 404 stays fatal.
+        let stringy = vec![(
+            entry("Packages/gone3-1.0.x86_64.rpm"),
+            anyhow::anyhow!("HTTP status client error (404 Not Found) for url"),
+        )];
+        partition_failures(stringy, 10, MissingPackageBehavior::Ignore)
+            .expect_err("untyped 404 text stays fatal");
+
+        // A dropped package must not shield a real failure.
+        let mixed = vec![
+            (
+                entry("Packages/gone-1.0.x86_64.rpm"),
+                anyhow::Error::from(MissingUpstreamFile(
+                    "tree/x/Packages/gone-1.0.x86_64.rpm".to_owned(),
+                )),
+            ),
+            (entry("pool/a.deb"), anyhow::anyhow!("sha256 mismatch")),
+        ];
+        partition_failures(mixed, 10, MissingPackageBehavior::Ignore)
+            .expect_err("checksum mismatch stays fatal");
+    }
+
+    #[test]
+    fn missing_upstream_fails_the_snapshot_when_behavior_is_fail() {
+        let failures = vec![(
+            entry("Packages/gone-1.0.x86_64.rpm"),
+            anyhow::Error::from(MissingUpstreamFile(
+                "tree/x/Packages/gone-1.0.x86_64.rpm".to_owned(),
+            )),
+        )];
+        let err = partition_failures(failures, 10, MissingPackageBehavior::Fail)
+            .expect_err("missing packages fail the snapshot by default");
+        let msg = format!("{err:#}");
+        assert!(
+            msg.contains("1 of 10 packages"),
+            "error should say how many of how many failed: {msg}"
+        );
+    }
+
+    #[test]
     fn long_failure_lists_are_elided() {
         let failures: Vec<_> = (0..MAX_REPORTED_FAILURES + 5)
             .map(|i| {
@@ -1347,7 +1470,8 @@ mod tests {
                 )
             })
             .collect();
-        let err = report_failures(failures, 100).expect_err("still fatal");
+        let err = partition_failures(failures, 100, MissingPackageBehavior::Fail)
+            .expect_err("still fatal");
         let msg = format!("{err:#}");
         assert!(
             msg.contains("and 5 more"),

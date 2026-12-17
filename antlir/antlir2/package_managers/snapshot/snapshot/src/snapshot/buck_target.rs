@@ -18,6 +18,8 @@ use serde::Serialize;
 use serde_with::serde_as;
 use snapshot_common::Checksums;
 
+use super::storage::MissingPackageBehavior;
+
 /// `repomd_checksums` can be either a single dict (when all arches share the
 /// same checksums) or a `select()` keyed by `ovr_config//cpu` constraints.
 /// `Checksums` now serializes as a dict natively via custom `Serialize` in
@@ -30,9 +32,13 @@ pub enum RepomdChecksums {
 }
 
 /// Value of a rule's `snapshot_settings` attr in a generated target:
-/// the storage backend dict.
+/// the storage backend dict, plus how to treat packages whose
+/// upstream files no longer exist. `missing_package_behavior` is
+/// omitted when it is the default (`fail`), so generated targets
+/// only carry it when it changes behavior.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SnapshotSettings {
+    pub missing_package_behavior: MissingPackageBehavior,
     pub storage: BTreeMap<String, String>,
 }
 
@@ -46,7 +52,14 @@ impl serde_with::SerializeAs<SnapshotSettings> for SnapshotSettingsAs {
     where
         S: serde::Serializer,
     {
-        BTreeMap::from([("storage", &source.storage)]).serialize(serializer)
+        use serde::ser::SerializeMap;
+
+        let mut map = serializer.serialize_map(None)?;
+        if !source.missing_package_behavior.is_fail() {
+            map.serialize_entry("missing_package_behavior", &source.missing_package_behavior)?;
+        }
+        map.serialize_entry("storage", &source.storage)?;
+        map.end()
     }
 }
 
@@ -57,11 +70,14 @@ impl<'de> serde_with::DeserializeAs<'de, SnapshotSettings> for SnapshotSettingsA
     {
         #[derive(Deserialize)]
         struct Wire {
+            #[serde(default)]
+            missing_package_behavior: MissingPackageBehavior,
             storage: BTreeMap<String, String>,
         }
 
         let wire = Wire::deserialize(deserializer)?;
         Ok(SnapshotSettings {
+            missing_package_behavior: wire.missing_package_behavior,
             storage: wire.storage,
         })
     }
@@ -568,9 +584,11 @@ mod tests {
 
     fn settings() -> SnapshotSettings {
         SnapshotSettings {
+            missing_package_behavior: MissingPackageBehavior::Fail,
             storage: storage_map(),
         }
     }
+
     fn storage_map() -> BTreeMap<String, String> {
         BTreeMap::from([
             ("type".to_owned(), "manifold".to_owned()),
@@ -664,6 +682,10 @@ mod tests {
             !starlark.contains("SnapshotSettings("),
             "settings must not render as a constructor call: {starlark}"
         );
+        assert!(
+            !starlark.contains("missing_package_behavior"),
+            "default behavior is omitted: {starlark}"
+        );
         // members and package_aliases_subtargets should be omitted when empty
         assert!(
             !starlark.contains("package_aliases_subtargets"),
@@ -672,6 +694,43 @@ mod tests {
         assert!(
             !starlark.contains("members"),
             "empty members should be omitted"
+        );
+    }
+
+    #[test]
+    fn yum_repo_renders_ignore_missing_behavior() {
+        let mut settings = settings();
+        settings.missing_package_behavior = MissingPackageBehavior::Ignore;
+        let repo = YumRepo {
+            name: "my-repo".to_owned(),
+            arches: vec!["x86_64".to_owned()],
+            baseurl: "https://example.com/{arch}/".to_owned(),
+            members: BTreeMap::new(),
+            package_aliases_subtargets: BTreeSet::new(),
+            repomd_checksums: RepomdChecksums::Single(Checksums::new_sha256(hex!(
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            ))),
+            snapshot_source: None,
+            snapshot_settings: settings,
+            visibility: vec!["PUBLIC".to_owned()],
+            attrs: BTreeMap::new(),
+        };
+        let starlark = repo.to_starlark().expect("renders");
+        assert!(
+            starlark.contains("missing_package_behavior"),
+            "behavior key renders: {starlark}"
+        );
+        assert!(
+            starlark.contains("\"ignore\""),
+            "behavior renders kebab-case: {starlark}"
+        );
+        assert!(
+            starlark.contains("snapshot_settings = {"),
+            "settings render as a dict: {starlark}"
+        );
+        assert!(
+            !starlark.contains("SnapshotSettings("),
+            "settings must not render as a constructor call: {starlark}"
         );
     }
 

@@ -30,6 +30,7 @@ use super::buck_target::DescribedTarget;
 use super::buck_target::YumRepo;
 use super::buck_target::make_repomd_checksums;
 use super::progress;
+use super::storage::MissingPackageBehavior;
 use super::storage::SnapshotSettings;
 use super::storage::StorageConfig;
 use super::unchanged::SkippedNoChanges;
@@ -155,10 +156,12 @@ pub(crate) struct Snapshot {
 struct ArchResult {
     arch: String,
     arch_modifier: String,
+    dropped: std::collections::BTreeSet<String>,
     repomd_checksums: Checksums,
 }
 
 struct DebResult {
+    dropped: std::collections::BTreeSet<String>,
     inrelease_checksums: Checksums,
 }
 
@@ -297,7 +300,11 @@ impl Snapshot {
                         .iter()
                         .flat_map(|a| a.packages_indexes.clone())
                         .collect();
-                    let members = read_member_nevras(&project_root, &index_paths).await?;
+                    let dropped: std::collections::BTreeSet<String> = arch_results
+                        .iter()
+                        .flat_map(|r| r.dropped.iter().cloned())
+                        .collect();
+                    let members = read_member_nevras(&project_root, &index_paths, &dropped).await?;
                     let dt = generate_yum_target(target, &arch_results, members)?;
                     described.push(dt);
                 }
@@ -308,8 +315,12 @@ impl Snapshot {
                     let deb_result =
                         snapshot_deb_target(target, &project_root, fb, self.concurrency).await?;
                     suite_pb.finish_with_message(format!("Snapshotted {}", target.target_name));
-                    let mut members =
-                        read_member_nevras(&project_root, &target.packages_indexes).await?;
+                    let mut members = read_member_nevras(
+                        &project_root,
+                        &target.packages_indexes,
+                        &deb_result.dropped,
+                    )
+                    .await?;
                     if let Some(allowlist) = &target.members_allowlist {
                         let allowlist = read_allowlist(&project_root, allowlist)?;
                         members.retain(|nevra, _| allowlist.contains(nevra));
@@ -480,6 +491,7 @@ struct SnapshotOneRequest<'a> {
     packages_baseurl: String,
     tree_prefix: String,
     storage_config: &'a StorageConfig,
+    missing_package_behavior: MissingPackageBehavior,
     concurrency: usize,
     /// Arch being snapshotted (yum only; deb snapshots all arches at
     /// once), used to substitute `{arch}` in storage patterns.
@@ -497,7 +509,7 @@ async fn snapshot_one(
     req: SnapshotOneRequest<'_>,
     project_root: &Path,
     fb: fbinit::FacebookInit,
-) -> Result<Checksums> {
+) -> Result<(Checksums, std::collections::BTreeSet<String>)> {
     // Use a single storage session for the whole snapshot – Manifold provides
     // read-after-write consistency, so we don't need fallback logic and we
     // avoid creating multiple clients.
@@ -530,15 +542,18 @@ async fn snapshot_one(
         .await
         .context("blob status check failed")?;
 
-    // Upload any missing package blobs. The result (per-file checksums of
-    // what was uploaded) used to feed the snapshot index.json; with the
-    // entrypoint-anchored flow nothing consumes it, so it is discarded.
-    let _packages_out = super::packages::snapshot_packages(
+    // Upload any missing package blobs. The per-file checksums of what
+    // was uploaded used to feed the snapshot index.json; with the
+    // entrypoint-anchored flow nothing consumes them. Only the dropped
+    // set (packages whose upstream files no longer exist) is kept, so
+    // the generated members can exclude them.
+    let (_packages_out, dropped) = super::packages::snapshot_packages(
         storage.clone(),
         blob_status,
         &all_entries,
         &req.packages_baseurl,
         req.concurrency,
+        req.missing_package_behavior,
     )
     .await
     .context("packages snapshot failed")?;
@@ -568,7 +583,7 @@ async fn snapshot_one(
         })?
         .clone();
 
-    Ok(entrypoint_checksums)
+    Ok((entrypoint_checksums, dropped))
 }
 
 async fn snapshot_yum_arch(
@@ -581,13 +596,14 @@ async fn snapshot_yum_arch(
     let tree_prefix = format!("{}/{}", target.tree_prefix, arch.arch);
     let metadata_tree = project_root.join(&arch.metadata_tree);
 
-    let repomd_checksums = snapshot_one(
+    let (repomd_checksums, dropped) = snapshot_one(
         SnapshotOneRequest {
             metadata_tree,
             packages_indexes: arch.packages_indexes.clone(),
             packages_baseurl: arch.packages_baseurl.clone(),
             tree_prefix,
             storage_config: &target.snapshot_settings.storage,
+            missing_package_behavior: target.snapshot_settings.missing_package_behavior,
             concurrency,
             arch: Some(arch.arch.clone()),
             members_allowlist: None,
@@ -601,6 +617,7 @@ async fn snapshot_yum_arch(
     Ok(ArchResult {
         arch: arch.arch.clone(),
         arch_modifier: arch.arch_modifier.clone(),
+        dropped,
         repomd_checksums,
     })
 }
@@ -628,13 +645,14 @@ async fn snapshot_deb_target(
         .distribution
         .as_deref()
         .context("deb target missing distribution")?;
-    let inrelease_checksums = snapshot_one(
+    let (inrelease_checksums, dropped) = snapshot_one(
         SnapshotOneRequest {
             metadata_tree,
             packages_indexes: target.packages_indexes.clone(),
             packages_baseurl: baseurl,
             tree_prefix: target.tree_prefix.clone(),
             storage_config: &target.snapshot_settings.storage,
+            missing_package_behavior: target.snapshot_settings.missing_package_behavior,
             concurrency,
             arch: None,
             members_allowlist: target.members_allowlist.clone(),
@@ -646,6 +664,7 @@ async fn snapshot_deb_target(
     .await?;
 
     Ok(DebResult {
+        dropped,
         inrelease_checksums,
     })
 }
@@ -688,9 +707,11 @@ async fn read_all_entries(project_root: &Path, paths: &[PathBuf]) -> Result<Vec<
 async fn read_member_nevras(
     project_root: &Path,
     paths: &[PathBuf],
+    exclude: &std::collections::BTreeSet<String>,
 ) -> Result<BTreeMap<String, String>> {
     let project_root_owned = project_root.to_owned();
     let paths_owned = paths.to_owned();
+    let exclude = exclude.clone();
     tokio::task::spawn_blocking(move || -> Result<BTreeMap<String, String>> {
         use cap_std::fs::Dir;
         let dir = Dir::open_ambient_dir(&project_root_owned, cap_std::ambient_authority())
@@ -708,6 +729,9 @@ async fn read_member_nevras(
             let parsed: Vec<Package> = serde_json::from_str(&contents)
                 .with_context(|| format!("failed to parse {}", rel.display()))?;
             for pkg in &parsed {
+                if exclude.contains(&pkg.filename) {
+                    continue;
+                }
                 members.insert(pkg.nevra(), pkg.architecture.clone());
             }
         }
@@ -725,6 +749,7 @@ fn common_parts(
     Option<buck_label::Label>,
 )> {
     let settings = super::buck_target::SnapshotSettings {
+        missing_package_behavior: target.snapshot_settings.missing_package_behavior,
         storage: target
             .snapshot_settings
             .storage

@@ -64,6 +64,9 @@ SnapshottableInfo = provider(
         #    `{"type": "manifold", "bucket": "...", "api_key": "..."}`.
         #    An optional `tree_prefix` here is a base prefix: the
         #    per-target prefix the binary derives lives underneath it.
+        #  - `missing_package_behavior` (optional): `"fail"` (default)
+        #    or `"ignore"` — whether packages whose upstream files no
+        #    longer exist fail the snapshot or are dropped from it.
         "snapshot_settings": [dict[str, typing.Any], None],
     },
 )
