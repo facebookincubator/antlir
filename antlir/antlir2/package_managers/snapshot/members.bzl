@@ -13,8 +13,9 @@ def expand_members(
 
     The encoder is `compress_members` in the snapshot binary
     (`snapshot/src/snapshot/buck_target.rs`); keep the two in sync.
-    `groups` maps a shared package-name prefix (e.g.
-    `asterisk-core-sounds-en-`, or `""` for ungrouped stems) to one
+    `groups` maps a shared stem prefix (e.g.
+    `asterisk-core-sounds-en-`, `wobble_0:` for every version of one
+    package, or `""` for ungrouped stems) to one
     `{rest}|{arches}` entry per stem, where the full stem is
     `prefix + rest` and `arches` names the arches the stem exists for
     with the letters `a` (arch-independent), `x` (x86) and `r` (arm)

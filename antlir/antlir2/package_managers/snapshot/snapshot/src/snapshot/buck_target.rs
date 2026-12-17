@@ -150,9 +150,10 @@ const YUM_ARCH_NAMES: MemberArchNames = MemberArchNames {
     arm: "aarch64",
 };
 
-/// Minimum number of stems that must share a `-`-terminated name
-/// prefix for `compress_members` to factor it out as a group. Smaller
-/// families stay in the ungrouped (`""`) bucket as full stems.
+/// Minimum number of stems that must share a prefix for
+/// `compress_members` to factor it out as a group. Smaller families
+/// fall back to a shorter shared prefix, or to the ungrouped (`""`)
+/// bucket as full stems when there isn't one.
 const MEMBERS_MIN_GROUP: usize = 4;
 
 fn cpu_constraint(arch: &str) -> Option<Label> {
@@ -175,13 +176,15 @@ fn cpu_constraint(arch: &str) -> Option<Label> {
 /// stem present for both binary arches is stored once.
 ///
 /// Prefixes are discovered, not hardcoded: every `-`-terminated
-/// prefix of a package name (the part of the stem before the first
-/// `_`) shared by at least `MEMBERS_MIN_GROUP` stems is a candidate,
-/// and each stem joins the longest candidate it matches (so
-/// `asterisk-core-sounds-en-` wins over `asterisk-`). Groups that
-/// still end up with fewer than `MEMBERS_MIN_GROUP` entries (their
-/// stems mostly chose longer prefixes) are dissolved back into the
-/// `""` group, whose stems stay whole. Keeping
+/// prefix of a package name, the whole name, and the name plus its
+/// epoch (see `stem_prefixes`) are candidates when at least
+/// `MEMBERS_MIN_GROUP` stems share them, and each stem joins the
+/// longest candidate it matches (so `asterisk-core-sounds-en-` wins
+/// over `asterisk-`, while the many versions of one package land
+/// together under `wobble_0:`). Groups that still end up with fewer
+/// than `MEMBERS_MIN_GROUP` entries, because their stems mostly chose
+/// longer prefixes, are dissolved and their stems fall back to the
+/// next longest candidate. Keeping
 /// one line per package inside its family group keeps the generated
 /// file glanceable and makes member changes single-line diffs next
 /// to their relatives. The Starlark decoder is `expand_members` in
@@ -216,35 +219,63 @@ fn compress_members(
         *stem_masks.entry(stem.to_owned()).or_default() |= bit;
     }
 
-    // Count how many stems share each `-`-terminated name prefix.
+    // Count how many stems share each candidate prefix.
     let mut prefix_counts: BTreeMap<String, usize> = BTreeMap::new();
     for stem in stem_masks.keys() {
-        for prefix in name_prefixes(stem) {
+        for prefix in stem_prefixes(stem) {
             *prefix_counts.entry(prefix.to_owned()).or_default() += 1;
         }
     }
 
-    // Assign each stem to its longest qualifying prefix, then
-    // dissolve groups that end up below the threshold anyway.
-    let mut assigned: Vec<(&str, &str, u8)> = Vec::new();
+    // Each stem's qualifying prefixes, longest first. Assign the
+    // longest, then dissolve groups that end up below the threshold
+    // anyway and let their stems fall back to the next candidate --
+    // a stem whose family mostly chose longer prefixes still belongs
+    // under `acme-`, not in the ungrouped bucket. Dissolve the longest
+    // small prefix first and recount, since its stems may be exactly
+    // what its own parent group needed to survive.
+    let choices: BTreeMap<&str, Vec<&str>> = stem_masks
+        .keys()
+        .map(|stem| {
+            let mut candidates: Vec<&str> = stem_prefixes(stem)
+                .into_iter()
+                .filter(|p| prefix_counts.get(*p).copied().unwrap_or(0) >= MEMBERS_MIN_GROUP)
+                .collect();
+            candidates.sort_by_key(|p| std::cmp::Reverse(p.len()));
+            (stem.as_str(), candidates)
+        })
+        .collect();
+    let mut assigned: BTreeMap<&str, &str> = choices
+        .iter()
+        .map(|(stem, candidates)| (*stem, candidates.first().copied().unwrap_or("")))
+        .collect();
     let mut group_sizes: BTreeMap<&str, usize> = BTreeMap::new();
-    for (stem, mask) in &stem_masks {
-        let prefix = name_prefixes(stem)
-            .into_iter()
-            .filter(|p| prefix_counts.get(*p).copied().unwrap_or(0) >= MEMBERS_MIN_GROUP)
-            .max_by_key(|p| p.len())
-            .unwrap_or("");
+    for prefix in assigned.values() {
         *group_sizes.entry(prefix).or_default() += 1;
-        assigned.push((prefix, stem, *mask));
+    }
+    let mut dissolved: BTreeSet<&str> = BTreeSet::new();
+    while let Some((&small, _)) = group_sizes
+        .iter()
+        .filter(|(prefix, size)| !prefix.is_empty() && **size < MEMBERS_MIN_GROUP)
+        .max_by_key(|(prefix, _)| prefix.len())
+    {
+        dissolved.insert(small);
+        group_sizes.remove(small);
+        for (stem, prefix) in assigned.iter_mut() {
+            if *prefix == small {
+                *prefix = choices[stem]
+                    .iter()
+                    .copied()
+                    .find(|p| !dissolved.contains(p))
+                    .unwrap_or("");
+                *group_sizes.entry(prefix).or_default() += 1;
+            }
+        }
     }
 
     let mut groups: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for (prefix, stem, mask) in assigned {
-        let prefix = if prefix.is_empty() || group_sizes[prefix] >= MEMBERS_MIN_GROUP {
-            prefix
-        } else {
-            ""
-        };
+    for (stem, prefix) in assigned {
+        let mask = stem_masks[stem];
         let arches: String = [(1, 'a'), (2, 'x'), (4, 'r')]
             .into_iter()
             .filter(|(bit, _)| mask & bit != 0)
@@ -258,12 +289,43 @@ fn compress_members(
     Some(groups)
 }
 
-/// Every `-`-terminated prefix of the package name in a stem (the part
-/// before the first `_`), shortest first: `libfoo-bar_1.0` yields
-/// `libfoo-`.
-fn name_prefixes(stem: &str) -> Vec<&str> {
-    let name = stem.split('_').next().unwrap_or("");
-    name.match_indices('-').map(|(i, _)| &name[..=i]).collect()
+/// Every candidate group prefix for a stem, shortest first: each
+/// `-`-terminated prefix of the package name, then the whole name with
+/// its `_` separator, then that plus the epoch when the version has
+/// one. `acme-widget_0:20260930-021130` yields `acme-`, `acme-widget_` and
+/// `acme-widget_0:`; `wobble_0:...`, whose name has no dash at all, still
+/// yields the last two, which is what gathers its versions together.
+///
+/// The boundary isn't simply the first or last `_`. Names contain
+/// underscores (`acme-gadget_snake_case_worker`) and so do versions
+/// (`acme-clock_0:20261027_060054_...`), so the name ends at the `_`
+/// before a numeric epoch -- yum versions always carry one, and a name
+/// can't contain `:`. Without an epoch it's the first `_`, which is
+/// exact for deb, whose names have no underscores. Prefixes stop at
+/// the epoch rather than reaching into the version: grouping by date
+/// would save a little more on a version-heavy repo, but it would scatter one
+/// package across dozens of groups that churn on every snapshot.
+fn stem_prefixes(stem: &str) -> Vec<&str> {
+    let epoch_end = |rest: &str| {
+        rest.split_once(':')
+            .filter(|(epoch, _)| !epoch.is_empty() && epoch.bytes().all(|b| b.is_ascii_digit()))
+            .map(|(epoch, _)| epoch.len() + 1)
+    };
+    let Some(name_end) = stem
+        .match_indices('_')
+        .find(|(i, _)| epoch_end(&stem[i + 1..]).is_some())
+        .map(|(i, _)| i)
+        .or_else(|| stem.find('_'))
+    else {
+        return stem.match_indices('-').map(|(i, _)| &stem[..=i]).collect();
+    };
+    let name = &stem[..name_end];
+    let mut prefixes: Vec<&str> = name.match_indices('-').map(|(i, _)| &name[..=i]).collect();
+    prefixes.push(&stem[..=name_end]);
+    if let Some(epoch) = epoch_end(&stem[name_end + 1..]) {
+        prefixes.push(&stem[..name_end + 1 + epoch]);
+    }
+    prefixes
 }
 
 /// Render the `members_compressed` attr value (a prefix-grouped dict
@@ -1103,6 +1165,140 @@ mod tests {
         );
         assert_eq!(
             expand_for_test(&groups, &DEB_ARCH_NAMES, "amd64"),
+            members.keys().cloned().collect::<BTreeSet<_>>(),
+            "expansion still complete"
+        );
+    }
+
+    #[test]
+    fn compress_members_groups_versions_of_one_package() {
+        // The shape that made a version-heavy repo render badly: many versions of
+        // each package, where the only `-`-terminated prefix on offer
+        // was often `acme-` and a name like `wobble` didn't have one at
+        // all. Underscores sit on both sides of the boundary, too.
+        let mut members = BTreeMap::new();
+        for i in 0..20 {
+            for name in [
+                "wobble",
+                "acme-widget",
+                "acme-widget-debuginfo",
+                "acme-gadget_snake_case_worker",
+            ] {
+                members.insert(
+                    format!("{name}_0:202612{i:02}-010000_aarch64"),
+                    "aarch64".to_owned(),
+                );
+            }
+            // A version with underscores of its own must not split the
+            // package into one group per date.
+            members.insert(
+                format!("acme-clock_0:202612{i:02}_060054_abcdef012345-1.example_aarch64"),
+                "aarch64".to_owned(),
+            );
+        }
+        let groups = compress_members(&members, &YUM_ARCH_NAMES).expect("compressible");
+        for prefix in [
+            "wobble_0:",
+            "acme-widget_0:",
+            "acme-widget-debuginfo_0:",
+            "acme-gadget_snake_case_worker_0:",
+            "acme-clock_0:",
+        ] {
+            assert_eq!(
+                groups.get(prefix).map(Vec::len),
+                Some(20),
+                "{prefix} should hold every version: {:?}",
+                groups.keys().collect::<Vec<_>>()
+            );
+        }
+        assert!(
+            !groups.contains_key(""),
+            "nothing should be left ungrouped: {:?}",
+            groups.keys().collect::<Vec<_>>()
+        );
+        assert_eq!(
+            expand_for_test(&groups, &YUM_ARCH_NAMES, "aarch64"),
+            members.keys().cloned().collect::<BTreeSet<_>>(),
+            "expansion still complete"
+        );
+    }
+
+    #[test]
+    fn stem_prefixes_find_the_name_boundary() {
+        assert_eq!(
+            stem_prefixes("wobble_0:20261216-101513"),
+            ["wobble_", "wobble_0:"],
+            "a name without a dash still has candidates"
+        );
+        assert_eq!(
+            stem_prefixes("acme-gadget_snake_case_worker_0:20261216-1"),
+            [
+                "acme-",
+                "acme-gadget_snake_case_worker_",
+                "acme-gadget_snake_case_worker_0:",
+            ],
+            "underscores in the name don't end it early"
+        );
+        assert_eq!(
+            stem_prefixes("acme-clock_0:20261027_060054_abcdef012345-1.example"),
+            ["acme-", "acme-clock_", "acme-clock_0:"],
+            "underscores in the version don't extend the name"
+        );
+        assert_eq!(
+            stem_prefixes("libfoo-bar_1.0-1"),
+            ["libfoo-", "libfoo-bar_"],
+            "no epoch means the first underscore ends the name"
+        );
+        assert_eq!(
+            stem_prefixes("bash_5:5.2-5"),
+            ["bash_", "bash_5:"],
+            "a deb epoch works the same way"
+        );
+    }
+
+    #[test]
+    fn compress_members_dissolved_groups_fall_back() {
+        // `acme-cloud-` is shared by plenty of stems, but almost all of
+        // them prefer their own package group, leaving three probe
+        // versions behind. Those three still belong under `acme-` rather
+        // than in the ungrouped bucket.
+        let mut members = BTreeMap::new();
+        for i in 0..20 {
+            members.insert(
+                format!("acme-cloud-agent_0:{i}-1_aarch64"),
+                "aarch64".to_owned(),
+            );
+            members.insert(format!("acme-widget_0:{i}-1_aarch64"), "aarch64".to_owned());
+        }
+        for i in 0..3 {
+            members.insert(
+                format!("acme-cloud-probes_0:{i}-1_aarch64"),
+                "aarch64".to_owned(),
+            );
+        }
+        for i in 0..3 {
+            members.insert(
+                format!("acme-lonely-{i}_0:1-1_aarch64"),
+                "aarch64".to_owned(),
+            );
+        }
+        let groups = compress_members(&members, &YUM_ARCH_NAMES).expect("compressible");
+        assert!(
+            !groups.contains_key("acme-cloud-"),
+            "the leftovers alone don't make a group: {:?}",
+            groups.keys().collect::<Vec<_>>()
+        );
+        let family = groups.get("acme-").expect("shared family group");
+        assert!(
+            family
+                .iter()
+                .filter(|e| e.starts_with("cloud-probes_"))
+                .count()
+                == 3,
+            "dissolved stems fall back to acme-: {family:?}"
+        );
+        assert_eq!(
+            expand_for_test(&groups, &YUM_ARCH_NAMES, "aarch64"),
             members.keys().cloned().collect::<BTreeSet<_>>(),
             "expansion still complete"
         );
