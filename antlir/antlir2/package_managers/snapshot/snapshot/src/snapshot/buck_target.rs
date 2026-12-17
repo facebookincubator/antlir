@@ -19,6 +19,7 @@ use serde_with::serde_as;
 use snapshot_common::Checksums;
 
 use super::storage::MissingPackageBehavior;
+use super::storage::StorageDict;
 
 /// `repomd_checksums` can be either a single dict (when all arches share the
 /// same checksums) or a `select()` keyed by `ovr_config//cpu` constraints.
@@ -39,7 +40,7 @@ pub enum RepomdChecksums {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SnapshotSettings {
     pub missing_package_behavior: MissingPackageBehavior,
-    pub storage: BTreeMap<String, String>,
+    pub storage: StorageDict,
 }
 
 /// serde_with wrapper rendering [`SnapshotSettings`] as a plain
@@ -72,7 +73,7 @@ impl<'de> serde_with::DeserializeAs<'de, SnapshotSettings> for SnapshotSettingsA
         struct Wire {
             #[serde(default)]
             missing_package_behavior: MissingPackageBehavior,
-            storage: BTreeMap<String, String>,
+            storage: StorageDict,
         }
 
         let wire = Wire::deserialize(deserializer)?;
@@ -651,12 +652,13 @@ mod tests {
         }
     }
 
-    fn storage_map() -> BTreeMap<String, String> {
-        BTreeMap::from([
-            ("type".to_owned(), "manifold".to_owned()),
-            ("bucket".to_owned(), "test".to_owned()),
-            ("api_key".to_owned(), "key".to_owned()),
-        ])
+    fn storage_map() -> StorageDict {
+        StorageDict {
+            api_key: Some("key".to_owned()),
+            bucket: Some("test".to_owned()),
+            backend: Some("manifold".to_owned()),
+            ..Default::default()
+        }
     }
 
     /// Reference decoder mirroring `expand_members` in
@@ -807,7 +809,13 @@ mod tests {
             "arches": ["x86_64"],
             "baseurl": "https://example.com/{arch}/",
             "repomd_checksums": {"sha256": "a".repeat(64)},
-            "snapshot_settings": {"storage": {"type": "manifold"}},
+            "snapshot_settings": {"storage": {
+                "type": "manifold",
+                "copy_obj_src_key": [
+                    "tree/prod/latest/yum/x/{filename}",
+                    "tree/prod/latest/removed/yum/x/{filename}",
+                ],
+            }},
             "visibility": ["PUBLIC"],
             "gpg_keys": ["fbcode//antlir/rpm/facebook:fb_repo_gpg_keys/RPM-GPG-KEY-Test"],
         });
@@ -819,7 +827,23 @@ mod tests {
             ])),
             "extra keys land in attrs"
         );
+        assert_eq!(
+            repo.snapshot_settings.storage.copy_obj_src_key,
+            [
+                "tree/prod/latest/yum/x/{filename}",
+                "tree/prod/latest/removed/yum/x/{filename}",
+            ],
+            "copy sources keep their order through the round trip"
+        );
         let starlark = repo.to_starlark().expect("renders");
+        assert!(
+            starlark.contains("\"copy_obj_src_key\": ["),
+            "copy sources render as a list: {starlark}"
+        );
+        assert!(
+            !starlark.contains("StorageDict("),
+            "storage renders as a dict, not a constructor: {starlark}"
+        );
         assert!(
             starlark.contains(
                 "gpg_keys = [\"fbcode//antlir/rpm/facebook:fb_repo_gpg_keys/RPM-GPG-KEY-Test\"]"

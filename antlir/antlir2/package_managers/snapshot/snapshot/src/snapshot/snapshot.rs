@@ -750,13 +750,7 @@ fn common_parts(
 )> {
     let settings = super::buck_target::SnapshotSettings {
         missing_package_behavior: target.snapshot_settings.missing_package_behavior,
-        storage: target
-            .snapshot_settings
-            .storage
-            .as_user_dict()
-            .into_iter()
-            .map(|(k, v)| (k.to_owned(), v))
-            .collect(),
+        storage: target.snapshot_settings.storage.as_user_dict(),
     };
     let package_aliases_subtargets = target
         .package_subtargets

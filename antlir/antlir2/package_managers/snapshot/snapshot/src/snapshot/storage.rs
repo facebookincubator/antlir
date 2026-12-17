@@ -91,12 +91,13 @@ pub(crate) trait Storage: Send + Sync {
     ///
     /// Try to copy the blob for `filename` into the flat namespace.
     /// Callers always invoke this and download only on `Ok(None)`, which
-    /// means no fast-copy source is configured at all. When a source
-    /// *is* configured but the copy fails, that is a hard error: the
-    /// configuration promises every blob is copyable, and a silent
-    /// download would mask a broken pattern. A missing source object is
-    /// reported as [`MissingUpstreamFile`] instead, so the caller can
-    /// apply its [`MissingPackageBehavior`]. On
+    /// means no fast-copy source is configured at all. Configured
+    /// sources are tried in order, with only an absent object falling
+    /// through to the next; any other copy failure is a hard error,
+    /// since the configuration promises every blob is copyable and a
+    /// silent download would mask a broken pattern. Sources that are
+    /// all absent are reported as [`MissingUpstreamFile`] instead, so
+    /// the caller can apply its [`MissingPackageBehavior`]. On
     /// `Ok(Some(_))` the flat object holds the bytes described by
     /// `checksums`; backends whose copy primitive cannot hash the bytes
     /// (Manifold `copyObj` included) trust the configured source to name
@@ -159,6 +160,51 @@ impl std::fmt::Debug for UrlWithChecksums {
             .field("url", &url.to_string())
             .field("checksums", &checksums)
             .finish()
+    }
+}
+
+/// The storage backend dict in a generated target's `snapshot_settings`
+/// attr. `copy_obj_src_key` is always a list, even when a repo has only
+/// one source; generated targets don't carry the older bare-string form.
+/// Fields are alphabetical because that's how the dict renders.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct StorageDict {
+    #[serde(default)]
+    pub api_key: Option<String>,
+    #[serde(default)]
+    pub bucket: Option<String>,
+    #[serde(default)]
+    pub copy_obj_src_key: Vec<String>,
+    #[serde(default)]
+    pub tree_prefix: Option<String>,
+    #[serde(default, rename = "type")]
+    pub backend: Option<String>,
+}
+
+/// A plain dict, not a `StorageDict(...)` call: `serde_starlark` would
+/// otherwise render the struct as a constructor the rule can't read.
+impl Serialize for StorageDict {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+
+        let mut map = serializer.serialize_map(None)?;
+        if let Some(api_key) = &self.api_key {
+            map.serialize_entry("api_key", api_key)?;
+        }
+        if let Some(bucket) = &self.bucket {
+            map.serialize_entry("bucket", bucket)?;
+        }
+        if !self.copy_obj_src_key.is_empty() {
+            map.serialize_entry("copy_obj_src_key", &self.copy_obj_src_key)?;
+        }
+        if let Some(tree_prefix) = &self.tree_prefix {
+            map.serialize_entry("tree_prefix", tree_prefix)?;
+        }
+        if let Some(backend) = &self.backend {
+            map.serialize_entry("type", backend)?;
+        }
+        map.end()
     }
 }
 
@@ -233,25 +279,18 @@ impl StorageConfig {
     /// time), so it round-trips here; without one the dict omits it.
     /// api_key is intentionally included – it is a non-secret public
     /// identifier separate from access controls per user guidance.
-    pub(crate) fn as_user_dict(&self) -> Vec<(&'static str, String)> {
+    pub(crate) fn as_user_dict(&self) -> StorageDict {
         match self {
             #[cfg(facebook)]
-            StorageConfig::Manifold(c) => {
-                let mut dict = vec![
-                    ("type", "manifold".to_owned()),
-                    ("bucket", c.bucket().to_owned()),
-                    ("api_key", c.api_key().to_owned()),
-                ];
-                if let Some(tree_prefix) = c.tree_prefix() {
-                    dict.push(("tree_prefix", tree_prefix.to_owned()));
-                }
-                if let Some(copy_obj_src_key) = c.copy_obj_src_key() {
-                    dict.push(("copy_obj_src_key", copy_obj_src_key.to_owned()));
-                }
-                dict
-            }
+            StorageConfig::Manifold(c) => StorageDict {
+                api_key: Some(c.api_key().to_owned()),
+                bucket: Some(c.bucket().to_owned()),
+                copy_obj_src_key: c.copy_obj_src_key().to_vec(),
+                tree_prefix: c.tree_prefix().map(str::to_owned),
+                backend: Some("manifold".to_owned()),
+            },
             #[cfg(not(facebook))]
-            StorageConfig::Unsupported => vec![],
+            StorageConfig::Unsupported => StorageDict::default(),
         }
     }
 }
