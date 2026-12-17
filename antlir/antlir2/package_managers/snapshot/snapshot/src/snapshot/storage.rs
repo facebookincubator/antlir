@@ -225,8 +225,9 @@ impl StorageConfig {
         }
     }
 
-    /// Render this config as the user-facing dict that would appear in a
-    /// rule's `snapshot_storage` attr. A configured `tree_prefix` is a base
+    /// Render this config as the user-facing dict that appears under the
+    /// `storage` key of a rule's `snapshot_settings` attr. A configured
+    /// `tree_prefix` is a base
     /// prefix (the per-target prefix is derived underneath it at snapshot
     /// time), so it round-trips here; without one the dict omits it.
     /// api_key is intentionally included – it is a non-secret public
@@ -252,4 +253,10 @@ impl StorageConfig {
             StorageConfig::Unsupported => vec![],
         }
     }
+}
+/// Per-target snapshot configuration, from a rule's `snapshot_settings`
+/// attr (`{"storage": {...}}`).
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct SnapshotSettings {
+    pub storage: StorageConfig,
 }

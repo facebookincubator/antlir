@@ -25,10 +25,12 @@ suite(
         "main",
         "contrib",
     ],
-    snapshot_storage = {
-        "api_key": "antlir_snapshots-key",
-        "bucket": "antlir_snapshots",
-        "type": "manifold",
+    snapshot_settings = {
+        "storage": {
+            "api_key": "antlir_snapshots-key",
+            "bucket": "antlir_snapshots",
+            "type": "manifold",
+        },
     },
     visibility = ["PUBLIC"],
 )
@@ -48,10 +50,12 @@ suite(
         "universe",
     ],
     distribution = "noble",
-    snapshot_storage = {
-        "api_key": "antlir_snapshots-key",
-        "bucket": "antlir_snapshots",
-        "type": "manifold",
+    snapshot_settings = {
+        "storage": {
+            "api_key": "antlir_snapshots-key",
+            "bucket": "antlir_snapshots",
+            "type": "manifold",
+        },
     },
     visibility = ["PUBLIC"],
 )
@@ -71,10 +75,12 @@ suite(
         "universe",
     ],
     distribution = "noble-security",
-    snapshot_storage = {
-        "api_key": "antlir_snapshots-key",
-        "bucket": "antlir_snapshots",
-        "type": "manifold",
+    snapshot_settings = {
+        "storage": {
+            "api_key": "antlir_snapshots-key",
+            "bucket": "antlir_snapshots",
+            "type": "manifold",
+        },
     },
     visibility = ["PUBLIC"],
 )
@@ -94,10 +100,12 @@ suite(
         "universe",
     ],
     distribution = "noble-updates",
-    snapshot_storage = {
-        "api_key": "antlir_snapshots-key",
-        "bucket": "antlir_snapshots",
-        "type": "manifold",
+    snapshot_settings = {
+        "storage": {
+            "api_key": "antlir_snapshots-key",
+            "bucket": "antlir_snapshots",
+            "type": "manifold",
+        },
     },
     visibility = ["PUBLIC"],
 )
@@ -117,10 +125,12 @@ suite(
         "universe",
     ],
     distribution = "stonking",
-    snapshot_storage = {
-        "api_key": "antlir_snapshots-key",
-        "bucket": "antlir_snapshots",
-        "type": "manifold",
+    snapshot_settings = {
+        "storage": {
+            "api_key": "antlir_snapshots-key",
+            "bucket": "antlir_snapshots",
+            "type": "manifold",
+        },
     },
     visibility = ["PUBLIC"],
 )

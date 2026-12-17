@@ -55,14 +55,15 @@ SnapshottableInfo = provider(
         # `fbcode/bot_generated/antlir/snapshot/kernel/6.13/BUCK`. Multiple repos
         # can share the same path to be co-located in a single BUCK file.
         "snapshot_buck_file": [str, None],
-        # Storage backend config used when snapshotting this repo. Required
-        # to actually run a snapshot — analysis still succeeds without it,
-        # but the snapshot binary will refuse to operate on the target.
-        #
-        # Shape matches the snapshot binary's StorageConfig serde format —
-        # for Manifold: `{"type": "manifold", "bucket": "...", "api_key":
-        # "..."}`. An optional `tree_prefix` here is a base prefix: the
-        # per-target prefix the binary derives lives underneath it.
-        "snapshot_storage": [dict[str, str], None],
+        # Snapshot configuration used when snapshotting this repo.
+        # Required to actually run a snapshot — analysis still succeeds
+        # without it, but the snapshot binary will refuse to operate on
+        # the target. Keys:
+        #  - `storage` (required): storage backend config matching the
+        #    snapshot binary's StorageConfig serde format — for Manifold:
+        #    `{"type": "manifold", "bucket": "...", "api_key": "..."}`.
+        #    An optional `tree_prefix` here is a base prefix: the
+        #    per-target prefix the binary derives lives underneath it.
+        "snapshot_settings": [dict[str, typing.Any], None],
     },
 )

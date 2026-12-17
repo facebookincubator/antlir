@@ -72,10 +72,11 @@ def _existing_snapshot_labels(ctx: bxl.Context, root) -> dict[str, bool]:
 def _tree_prefix(kind, label, timestamp):
     return "{}/{}/snap-{}".format(kind, label.package + "/" + label.name, timestamp)
 
-def _require_storage(snapshottable, target_label):
-    if not snapshottable.snapshot_storage:
-        fail("Target {} missing snapshot_storage".format(target_label))
-    return snapshottable.snapshot_storage
+def _require_settings(snapshottable, target_label):
+    settings = snapshottable.snapshot_settings
+    if not settings or "storage" not in settings:
+        fail("Target {} missing snapshot_settings with a storage config".format(target_label))
+    return settings
 
 def _prepare_impl(ctx: bxl.Context):
     bxl_actions = ctx.bxl_actions()
@@ -99,7 +100,7 @@ def _prepare_impl(ctx: bxl.Context):
         if SnapshottableInfo not in providers:
             continue
         snapshottable = providers[SnapshottableInfo]
-        storage = _require_storage(snapshottable, target_label)
+        settings = _require_settings(snapshottable, target_label)
 
         buck_package = _buck_package(root, target.label, snapshottable.snapshot_buck_file)
         snapshot_label = _snapshot_label(root, buck_package, target.label.name)
@@ -141,7 +142,7 @@ def _prepare_impl(ctx: bxl.Context):
                 "buck_package": buck_package,
                 "kind": "yum",
                 "package_subtargets": snapshottable.package_subtargets,
-                "snapshot_storage": storage,
+                "snapshot_settings": settings,
                 "source_label": str(target_label),
                 "target_name": target.label.name,
                 "tree_prefix": _tree_prefix("yum", target.label, timestamp),
@@ -174,7 +175,7 @@ def _prepare_impl(ctx: bxl.Context):
                 "packages_baseurl": snapshottable.packages_baseurl,
                 "packages_indexes": snapshottable.packages_indexes,
                 "previous_inrelease_checksums": previous_inrelease_checksums,
-                "snapshot_storage": storage,
+                "snapshot_settings": settings,
                 "source_label": str(target_label),
                 "target_name": target.label.name,
                 "tree_prefix": _tree_prefix("deb", target.label, timestamp),

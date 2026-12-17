@@ -30,6 +30,7 @@ use super::buck_target::DescribedTarget;
 use super::buck_target::YumRepo;
 use super::buck_target::make_repomd_checksums;
 use super::progress;
+use super::storage::SnapshotSettings;
 use super::storage::StorageConfig;
 use super::unchanged::SkippedNoChanges;
 
@@ -61,7 +62,7 @@ struct TargetConfig {
     buck_package: PathBuf,
     target_name: String,
     tree_prefix: String,
-    snapshot_storage: StorageConfig,
+    snapshot_settings: SnapshotSettings,
     #[serde(default)]
     package_subtargets: Vec<String>,
     /// Extra rule attrs serialized verbatim into the generated
@@ -586,7 +587,7 @@ async fn snapshot_yum_arch(
             packages_indexes: arch.packages_indexes.clone(),
             packages_baseurl: arch.packages_baseurl.clone(),
             tree_prefix,
-            storage_config: &target.snapshot_storage,
+            storage_config: &target.snapshot_settings.storage,
             concurrency,
             arch: Some(arch.arch.clone()),
             members_allowlist: None,
@@ -633,7 +634,7 @@ async fn snapshot_deb_target(
             packages_indexes: target.packages_indexes.clone(),
             packages_baseurl: baseurl,
             tree_prefix: target.tree_prefix.clone(),
-            storage_config: &target.snapshot_storage,
+            storage_config: &target.snapshot_settings.storage,
             concurrency,
             arch: None,
             members_allowlist: target.members_allowlist.clone(),
@@ -719,16 +720,19 @@ async fn read_member_nevras(
 fn common_parts(
     target: &TargetConfig,
 ) -> Result<(
-    BTreeMap<String, String>,
+    super::buck_target::SnapshotSettings,
     BTreeSet<String>,
     Option<buck_label::Label>,
 )> {
-    let storage_map = target
-        .snapshot_storage
-        .as_user_dict()
-        .into_iter()
-        .map(|(k, v)| (k.to_owned(), v))
-        .collect();
+    let settings = super::buck_target::SnapshotSettings {
+        storage: target
+            .snapshot_settings
+            .storage
+            .as_user_dict()
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v))
+            .collect(),
+    };
     let package_aliases_subtargets = target
         .package_subtargets
         .iter()
@@ -741,7 +745,7 @@ fn common_parts(
         ),
         None => None,
     };
-    Ok((storage_map, package_aliases_subtargets, snapshot_source))
+    Ok((settings, package_aliases_subtargets, snapshot_source))
 }
 
 /// Whether the entrypoint file inside a freshly built metadata tree
@@ -839,7 +843,8 @@ fn generate_yum_target(
     }
 
     let tree_base_url = target
-        .snapshot_storage
+        .snapshot_settings
+        .storage
         .tree_base_url_with_prefix(&target.tree_prefix);
     let baseurl = format!("{}{{arch}}/", tree_base_url);
 
@@ -857,7 +862,7 @@ fn generate_yum_target(
         .collect();
     let repomd_checksums = make_repomd_checksums(&entries)?;
 
-    let (storage_map, package_aliases_subtargets, snapshot_source) = common_parts(target)?;
+    let (snapshot_settings, package_aliases_subtargets, snapshot_source) = common_parts(target)?;
 
     let repo = YumRepo {
         name: target.target_name.clone(),
@@ -867,7 +872,7 @@ fn generate_yum_target(
         package_aliases_subtargets,
         repomd_checksums,
         snapshot_source,
-        snapshot_storage: storage_map,
+        snapshot_settings,
         visibility: vec!["PUBLIC".to_owned()],
         attrs: target.attrs.clone(),
     };
@@ -884,7 +889,8 @@ fn generate_deb_target(
     members: BTreeMap<String, String>,
 ) -> Result<DescribedTarget> {
     let tree_base_url = target
-        .snapshot_storage
+        .snapshot_settings
+        .storage
         .tree_base_url_with_prefix(&target.tree_prefix);
     let archive_url = tree_base_url.clone();
 
@@ -894,7 +900,7 @@ fn generate_deb_target(
         .context("deb target missing distribution")?
         .to_owned();
 
-    let (storage_map, package_aliases_subtargets, snapshot_source) = common_parts(target)?;
+    let (snapshot_settings, package_aliases_subtargets, snapshot_source) = common_parts(target)?;
 
     let suite = DebSuite {
         name: target.target_name.clone(),
@@ -906,7 +912,7 @@ fn generate_deb_target(
         members,
         package_aliases_subtargets,
         snapshot_source,
-        snapshot_storage: storage_map,
+        snapshot_settings,
         visibility: vec!["PUBLIC".to_owned()],
         attrs: target.attrs.clone(),
     };

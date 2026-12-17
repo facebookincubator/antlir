@@ -15,6 +15,7 @@ use buck_targets::Load;
 use buck_targets::Select;
 use serde::Deserialize;
 use serde::Serialize;
+use serde_with::serde_as;
 use snapshot_common::Checksums;
 
 /// `repomd_checksums` can be either a single dict (when all arches share the
@@ -28,8 +29,46 @@ pub enum RepomdChecksums {
     Multi(Select<Checksums>),
 }
 
+/// Value of a rule's `snapshot_settings` attr in a generated target:
+/// the storage backend dict.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SnapshotSettings {
+    pub storage: BTreeMap<String, String>,
+}
+
+/// serde_with wrapper rendering [`SnapshotSettings`] as a plain
+/// dict, not a `SnapshotSettings(...)` call, like the `BTreeMap` it
+/// replaces.
+struct SnapshotSettingsAs;
+
+impl serde_with::SerializeAs<SnapshotSettings> for SnapshotSettingsAs {
+    fn serialize_as<S>(source: &SnapshotSettings, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        BTreeMap::from([("storage", &source.storage)]).serialize(serializer)
+    }
+}
+
+impl<'de> serde_with::DeserializeAs<'de, SnapshotSettings> for SnapshotSettingsAs {
+    fn deserialize_as<D>(deserializer: D) -> Result<SnapshotSettings, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        struct Wire {
+            storage: BTreeMap<String, String>,
+        }
+
+        let wire = Wire::deserialize(deserializer)?;
+        Ok(SnapshotSettings {
+            storage: wire.storage,
+        })
+    }
+}
 /// A `repo()` target from `//antlir/antlir2/package_managers/yum:repo.bzl`
 /// rendered via `buck_targets`.
+#[serde_as]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename = "repo")]
 pub struct YumRepo {
@@ -55,7 +94,8 @@ pub struct YumRepo {
     pub repomd_checksums: RepomdChecksums,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snapshot_source: Option<Label>,
-    pub snapshot_storage: BTreeMap<String, String>,
+    #[serde_as(as = "SnapshotSettingsAs")]
+    pub snapshot_settings: SnapshotSettings,
     pub visibility: Vec<String>,
     /// Extra rule attrs serialized verbatim into the generated
     /// target, from `SnapshottableInfo.attrs`. Keys are rule attr
@@ -385,6 +425,7 @@ impl BuckTarget for YumRepo {
 
 /// A `suite()` target from `//antlir/antlir2/package_managers/deb:suite.bzl`
 /// rendered via `buck_targets`.
+#[serde_as]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename = "suite")]
 pub struct DebSuite {
@@ -411,7 +452,8 @@ pub struct DebSuite {
     pub package_aliases_subtargets: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snapshot_source: Option<Label>,
-    pub snapshot_storage: BTreeMap<String, String>,
+    #[serde_as(as = "SnapshotSettingsAs")]
+    pub snapshot_settings: SnapshotSettings,
     pub visibility: Vec<String>,
     /// Extra rule attrs serialized verbatim into the generated
     /// target, from `SnapshottableInfo.attrs`. Keys are rule attr
@@ -524,6 +566,11 @@ mod tests {
 
     use super::*;
 
+    fn settings() -> SnapshotSettings {
+        SnapshotSettings {
+            storage: storage_map(),
+        }
+    }
     fn storage_map() -> BTreeMap<String, String> {
         BTreeMap::from([
             ("type".to_owned(), "manifold".to_owned()),
@@ -574,7 +621,7 @@ mod tests {
             package_aliases_subtargets: BTreeSet::new(),
             repomd_checksums: RepomdChecksums::Single(cs),
             snapshot_source: None,
-            snapshot_storage: storage_map(),
+            snapshot_settings: settings(),
             visibility: vec!["PUBLIC".to_owned()],
             attrs: BTreeMap::from([(
                 "gpg_keys".to_owned(),
@@ -608,7 +655,15 @@ mod tests {
             !starlark.contains("Checksums("),
             "should serialize as dict, not Checksums(): {starlark}"
         );
-        assert!(starlark.contains("snapshot_storage ="), "storage");
+        assert!(starlark.contains("snapshot_settings ="), "settings");
+        assert!(
+            starlark.contains("snapshot_settings = {"),
+            "settings render as a dict: {starlark}"
+        );
+        assert!(
+            !starlark.contains("SnapshotSettings("),
+            "settings must not render as a constructor call: {starlark}"
+        );
         // members and package_aliases_subtargets should be omitted when empty
         assert!(
             !starlark.contains("package_aliases_subtargets"),
@@ -631,7 +686,7 @@ mod tests {
             "arches": ["x86_64"],
             "baseurl": "https://example.com/{arch}/",
             "repomd_checksums": {"sha256": "a".repeat(64)},
-            "snapshot_storage": {"type": "manifold"},
+            "snapshot_settings": {"storage": {"type": "manifold"}},
             "visibility": ["PUBLIC"],
             "gpg_keys": ["fbcode//antlir/rpm/facebook:fb_repo_gpg_keys/RPM-GPG-KEY-Test"],
         });
@@ -681,7 +736,7 @@ mod tests {
             package_aliases_subtargets: subtargets,
             repomd_checksums: repomd,
             snapshot_source: None,
-            snapshot_storage: storage_map(),
+            snapshot_settings: settings(),
             visibility: vec!["PUBLIC".to_owned()],
             attrs: BTreeMap::new(),
         };
@@ -725,7 +780,7 @@ mod tests {
             members: BTreeMap::from([("bash_5.2-5_amd64".to_owned(), "amd64".to_owned())]),
             package_aliases_subtargets: BTreeSet::new(),
             snapshot_source: None,
-            snapshot_storage: storage_map(),
+            snapshot_settings: settings(),
             visibility: vec!["PUBLIC".to_owned()],
             attrs: BTreeMap::from([("extra_note".to_owned(), serde_json::json!("from attrs"))]),
         };
@@ -778,7 +833,7 @@ mod tests {
             ]),
             package_aliases_subtargets: BTreeSet::new(),
             snapshot_source: None,
-            snapshot_storage: storage_map(),
+            snapshot_settings: settings(),
             visibility: vec!["PUBLIC".to_owned()],
             attrs: BTreeMap::new(),
         };
@@ -836,7 +891,7 @@ mod tests {
             package_aliases_subtargets: BTreeSet::new(),
             repomd_checksums: RepomdChecksums::Single(cs),
             snapshot_source: None,
-            snapshot_storage: storage_map(),
+            snapshot_settings: settings(),
             visibility: vec!["PUBLIC".to_owned()],
             attrs: BTreeMap::new(),
         };
@@ -1049,7 +1104,7 @@ mod tests {
             package_aliases_subtargets: set,
             repomd_checksums: RepomdChecksums::Single(cs),
             snapshot_source: None,
-            snapshot_storage: storage_map(),
+            snapshot_settings: settings(),
             visibility: vec!["PUBLIC".to_owned()],
             attrs: BTreeMap::new(),
         };

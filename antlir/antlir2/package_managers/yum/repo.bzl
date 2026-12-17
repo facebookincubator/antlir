@@ -194,7 +194,7 @@ def _repo_impl(ctx: AnalysisContext) -> list[Provider]:
             arches = ctx.attrs.arches,
             attrs = attrs,
             package_subtargets = aliases,
-            snapshot_storage = ctx.attrs.snapshot_storage,
+            snapshot_settings = ctx.attrs.snapshot_settings,
             snapshot_buck_file = ctx.attrs.snapshot_buck_file,
         ),
     ]
@@ -237,15 +237,15 @@ _repo = rule(
             default = None,
             doc = "Optional alternate path for the generated BUCK file, relative to the snapshot root (the snapshot binary's `--snapshot-root`, by default `fbcode//bot_generated/antlir/snapshot`) or absolute under it, e.g. `kernel/6.13/BUCK`. Multiple repos can share the same path to be co-located in one BUCK file.",
         ),
+        "snapshot_settings": attrs.option(
+            attrs.dict(attrs.string(), attrs.any()),
+            default = None,
+            doc = 'Snapshot config for `snapshot run-all`: `{"storage": {"type": "manifold", "bucket": "...", "api_key": "..."}}`.',
+        ),
         "snapshot_source": attrs.option(
             attrs.label(),
             default = None,
             doc = "The original target that defined this repo snapshot",
-        ),
-        "snapshot_storage": attrs.option(
-            attrs.dict(attrs.string(), attrs.string()),
-            default = None,
-            doc = 'Storage config for `snapshot run-all` (e.g. `{"type": "manifold", "bucket": "...", "api_key": "..."}`).',
         ),
         "_arch": attrs.default_only(
             attrs.string(
