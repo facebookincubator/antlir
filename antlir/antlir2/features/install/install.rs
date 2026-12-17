@@ -5,6 +5,8 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::collections::HashMap;
 use std::fs::File;
 use std::fs::FileTimes;
@@ -252,6 +254,60 @@ fn walkdir_entry_to_path_item(path: PathBuf, entry: &walkdir::DirEntry) -> Resul
         ))
     }
 }
+
+/// The entries of a binary's resources dir: the dirs that hold the resources,
+/// then each resource its manifest names, with the resource's contents. A
+/// resource is followed, since it is a symlink into buck-out until the
+/// debuginfo splitter copies it, but a symlink inside a resource stays a
+/// symlink, so it can neither loop nor reach outside the resource.
+fn implicit_resource_entries(
+    implicit_resources: &ImplicitResources,
+) -> anyhow::Result<Vec<walkdir::DirEntry>> {
+    let manifest: BTreeMap<String, PathBuf> = serde_json::from_slice(
+        &std::fs::read(&implicit_resources.resources_json)
+            .context("while reading the resources manifest")?,
+    )
+    .context("while parsing the resources manifest")?;
+    let resources = manifest
+        .values()
+        .map(|path| {
+            path.strip_prefix(&implicit_resources.resources_dir_name)
+                .map(|relpath| implicit_resources.resources_dir.join(relpath))
+                .with_context(|| {
+                    format!(
+                        "resource {} is not in {}",
+                        path.display(),
+                        implicit_resources.resources_dir_name
+                    )
+                })
+        })
+        .collect::<anyhow::Result<BTreeSet<_>>>()?;
+    let walk_context = || {
+        format!(
+            "while walking resources dir {:?}",
+            implicit_resources.resources_dir
+        )
+    };
+    let mut entries = WalkDir::new(&implicit_resources.resources_dir)
+        .min_depth(1)
+        .into_iter()
+        .filter_entry(|entry| !resources.contains(entry.path()))
+        .collect::<Result<Vec<_>, walkdir::Error>>()
+        .with_context(walk_context)?;
+    for resource in &resources {
+        // The resource itself, followed, then its contents, whose symlinks are
+        // not.
+        let resource_walk = WalkDir::new(resource)
+            .follow_links(true)
+            .max_depth(0)
+            .into_iter()
+            .chain(WalkDir::new(resource).follow_root_links(true).min_depth(1));
+        for entry in resource_walk {
+            entries.push(entry.with_context(walk_context)?);
+        }
+    }
+    Ok(entries)
+}
 impl antlir2_depgraph_if::RequiresProvides for Install {
     fn provides(&self) -> Result<Vec<Item>, String> {
         if self.is_dir() {
@@ -343,15 +399,9 @@ impl antlir2_depgraph_if::RequiresProvides for Install {
                     file_type: FileType::Directory,
                     mode: 0o555,
                 })));
-                for entry in WalkDir::new(&implicit_resources.resources_dir).min_depth(1) {
-                    let entry = entry
-                        .with_context(|| {
-                            format!(
-                                "while walking resources dir {:?}",
-                                implicit_resources.resources_dir
-                            )
-                        })
-                        .map_err(|e| e.to_string())?;
+                for entry in
+                    implicit_resource_entries(implicit_resources).map_err(|e| format!("{e:#}"))?
+                {
                     let relpath = entry
                         .path()
                         .strip_prefix(&implicit_resources.resources_dir)
@@ -580,8 +630,7 @@ impl antlir2_compile::CompileFeature for Install {
                 let dst_parent = dst.parent().expect("must have parent");
                 let resources_dir = dst_parent.join(&implicit_resources.resources_dir_name);
                 std::fs::create_dir_all(&resources_dir)?;
-                for entry in WalkDir::new(&implicit_resources.resources_dir) {
-                    let entry = entry.map_err(std::io::Error::from)?;
+                for entry in implicit_resource_entries(implicit_resources)? {
                     let relpath = entry
                         .path()
                         .strip_prefix(&implicit_resources.resources_dir)
@@ -589,13 +638,13 @@ impl antlir2_compile::CompileFeature for Install {
 
                     let dst_path = resources_dir.join(relpath);
                     if !dst_path.exists() {
-                        copy_output(
-                            ctx.copy_host_times(),
-                            &std::fs::canonicalize(entry.path())?,
-                            &dst_path,
-                            uid,
-                            gid,
-                        )?;
+                        // A symlink inside a resource is copied as a symlink.
+                        let src = if entry.file_type().is_symlink() {
+                            entry.path().to_owned()
+                        } else {
+                            std::fs::canonicalize(entry.path())?
+                        };
+                        copy_output(ctx.copy_host_times(), &src, &dst_path, uid, gid)?;
                     }
                 }
                 copy_output(
@@ -618,11 +667,12 @@ impl antlir2_compile::CompileFeature for Install {
                     if !entry.file_type().is_file() {
                         continue;
                     }
-                    let meta_relpath = entry
+                    // The splitter writes each resource file's record at the
+                    // file's own path under the metadata dir.
+                    let resource_relpath = entry
                         .path()
                         .strip_prefix(resources_metadata)
                         .expect("must be under metadata dir");
-                    let resource_relpath = meta_relpath.with_extension("");
 
                     let metadata_content = std::fs::read(entry.path())?;
                     let metadata: SplitBinaryMetadata =
@@ -630,7 +680,7 @@ impl antlir2_compile::CompileFeature for Install {
                             .context("reading resource split metadata")?;
 
                     if let Some(buildid) = &metadata.buildid {
-                        let debuginfo_src = resources_debuginfo.join(&resource_relpath);
+                        let debuginfo_src = resources_debuginfo.join(resource_relpath);
                         let debug_dst = ctx
                             .dst_path(buildid_debug_path(buildid))?
                             .with_extension("debug");

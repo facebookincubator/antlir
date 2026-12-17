@@ -7,6 +7,7 @@
 import argparse
 import functools
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -145,6 +146,33 @@ def cmd_metadata(args: argparse.Namespace) -> None:
     write_metadata(args.binary, args.objcopy, args.metadata)
 
 
+def raise_scan_error(error: OSError) -> None:
+    """os.walk skips a directory it cannot list unless given this, which
+    would leave part of a resource out of the split."""
+    raise error
+
+
+def resource_entries(input_dir: Path) -> list[tuple[Path, bool]]:
+    """Each path in a binary's resources dir, with whether it is a symlink to
+    copy as a symlink. The dir holds a symlink into buck-out for each resource,
+    and those are followed, so a resource that is a directory is split file by
+    file. A symlink inside a resource is kept, so it can neither loop nor reach
+    outside the resource."""
+    entries = []
+    for root, dirnames, filenames in os.walk(input_dir, onerror=raise_scan_error):
+        for name in dirnames + filenames:
+            path = Path(root) / name
+            entries.append((path, False))
+            if path.is_symlink() and path.is_dir():
+                for inner_root, inner_dirnames, inner_filenames in os.walk(
+                    path, onerror=raise_scan_error
+                ):
+                    for inner_name in inner_dirnames + inner_filenames:
+                        inner = Path(inner_root) / inner_name
+                        entries.append((inner, inner.is_symlink()))
+    return sorted(entries)
+
+
 def cmd_split_dir(args: argparse.Namespace) -> None:
     """Split all binaries in a directory, producing stripped/debuginfo/metadata output dirs."""
     input_dir = args.input_dir
@@ -156,8 +184,13 @@ def cmd_split_dir(args: argparse.Namespace) -> None:
     debuginfo_dir.mkdir(parents=True, exist_ok=True)
     metadata_dir.mkdir(parents=True, exist_ok=True)
 
-    for filepath in sorted(input_dir.rglob("*")):
+    for filepath, keep_symlink in resource_entries(input_dir):
         relpath = filepath.relative_to(input_dir)
+        if keep_symlink:
+            link = stripped_dir / relpath
+            link.parent.mkdir(parents=True, exist_ok=True)
+            link.symlink_to(os.readlink(filepath))
+            continue
         if filepath.is_dir():
             (stripped_dir / relpath).mkdir(parents=True, exist_ok=True)
             continue
@@ -170,7 +203,9 @@ def cmd_split_dir(args: argparse.Namespace) -> None:
         debuginfo_path = debuginfo_dir / relpath
         debuginfo_path.parent.mkdir(parents=True, exist_ok=True)
 
-        metadata_path = metadata_dir / relpath.parent / (relpath.name + ".json")
+        # At the file's own path, so no record needs a path that a directory
+        # of the resource holds.
+        metadata_path = metadata_dir / relpath
         metadata_path.parent.mkdir(parents=True, exist_ok=True)
 
         strip_binary(filepath, args.objcopy, stripped_path, args.strip_all)
