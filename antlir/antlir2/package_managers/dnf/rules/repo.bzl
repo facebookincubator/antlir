@@ -31,10 +31,13 @@ def add_solv_files(
     repo_id: str,
     plain_repodata: typing.Any,
     repodata_in_subdir: bool = False,
+    out_name: str = "repodata_with_solv",
 ) -> typing.Any:
     # Pre-build .solv(x) files so that dnf installation is substantially faster.
     # repodata_in_subdir is for callers whose plain repodata files sit at the
     # top level: makecache expects <root>/repodata, so wrap them first.
+    # A rule that builds repodata twice, the way a local repository does
+    # while it still provides both providers, names the second output itself.
     if not is_facebook:
         return plain_repodata
     if repodata_in_subdir:
@@ -45,7 +48,7 @@ def add_solv_files(
             },
         )
         repodata_arg = cmd_args(repo_root, format = "{}/repodata")
-        repodata = actions.declare_output("repodata_with_solv", dir = True)
+        repodata = actions.declare_output(out_name, dir = True)
         actions.run(
             cmd_args(
                 makecache,
@@ -54,9 +57,10 @@ def add_solv_files(
                 repodata.as_output(),
             ),
             category = "solv",
+            identifier = out_name,
         )
         return repodata
-    repodata = actions.declare_output("repodata_with_solv", dir = True, has_content_based_path = False)
+    repodata = actions.declare_output(out_name, dir = True, has_content_based_path = False)
     actions.run(
         cmd_args(
             makecache,
@@ -65,78 +69,116 @@ def add_solv_files(
             repodata.as_output(),
         ),
         category = "solv",
+        identifier = out_name,
     )
     return repodata
 
-def _impl(ctx: AnalysisContext) -> list[Provider]:
-    rpm_infos = [rpm[RpmInfo] for rpm in ctx.attrs.rpms]
+def repo_info_from_rpms(
+    *,
+    actions: AnalysisActions,
+    repo_id: str,
+    rpm_infos: list[RpmInfo | Provider],
+    makecache: RunInfo,
+    makerepo: RunInfo,
+    base_url: str | None = None,
+    compress: str = "gzip",
+    dnf_conf: dict[str, str] = {},
+    gpg_keys: list[Artifact] = [],
+    logical_id: str | None = None,
+    module_md: Artifact | None = None,
+    plain_repodata: Artifact | None = None,
+) -> struct:
+    """Build the fast_snapshot-era `RepoInfo` for a set of rpms.
 
-    repo_id = dnf_safe_id(ctx.label.name)
+    Repodata is composed from the xml chunk each rpm target carries, which
+    is what lets a snapshot describe a repository without ever
+    materializing its packages. Local repositories build this alongside
+    the new provider while layers are still moving over.
+    """
 
     # Construct repodata XML blobs from each individual RPM
-    xml_dir = ctx.actions.declare_output("xml", dir = True, has_content_based_path = False)
-    ctx.actions.copied_dir(xml_dir, {rpm.nevra: rpm.xml for rpm in rpm_infos})
-    optional_args = []
+    xml_dir = actions.declare_output("xml", dir = True, has_content_based_path = False)
+    actions.copied_dir(xml_dir, {rpm.nevra: rpm.xml for rpm in rpm_infos})
 
     # First build a repodata directory that just contains repodata (this would
     # be suitable as a baseurl for dnf)
-    if not ctx.attrs.repodata:
-        plain_repodata = ctx.actions.declare_output("repodata", dir = True, has_content_based_path = False)
-        ctx.actions.run(
+    if not plain_repodata:
+        plain_repodata = actions.declare_output("repodata", dir = True, has_content_based_path = False)
+        actions.run(
             cmd_args(
-                ctx.attrs.makerepo[RunInfo],
+                makerepo,
                 cmd_args(repo_id, format = "--repo-id={}"),
                 cmd_args(xml_dir, format = "--xml-dir={}"),
-                cmd_args(ctx.attrs.module_md, format = "--module-md={}") if ctx.attrs.module_md else cmd_args(),
+                cmd_args(module_md, format = "--module-md={}") if module_md else cmd_args(),
                 cmd_args(plain_repodata.as_output(), format = "--out={}"),
-                "--compress={}".format(ctx.attrs.compress),
-                "--expected-rpm-count={}".format(len(ctx.attrs.rpms)),
-                optional_args,
+                "--compress={}".format(compress),
+                "--expected-rpm-count={}".format(len(rpm_infos)),
             ),
             category = "repodata",
             allow_cache_upload = True,
         )
-    else:
-        plain_repodata = ctx.attrs.repodata
 
     # TODO: use repomdxml2solv from libsolv-tools instead of this sketchiness
     repodata = add_solv_files(
-        actions = ctx.actions,
-        makecache = ctx.attrs.makecache[RunInfo],
+        actions = actions,
+        makecache = makecache,
         repo_id = repo_id,
         plain_repodata = plain_repodata,
     )
 
     # Create an artifact that is the _entire_ repository for completely offline
     # usage
-    offline = ctx.actions.declare_output("offline", dir = True, has_content_based_path = False)
+    offline = actions.declare_output("offline", dir = True, has_content_based_path = False)
     offline_map = {
         "repodata": repodata,
     }
     for rpm in rpm_infos:
         offline_map[package_href(rpm.nevra, rpm.pkgid)] = rpm.raw_rpm
-    ctx.actions.copied_dir(offline, offline_map)
+    actions.copied_dir(offline, offline_map)
 
-    dnf_conf_json = ctx.actions.write_json("dnf_conf.json", ctx.attrs.dnf_conf, has_content_based_path = False)
+    return struct(
+        info = RepoInfo(
+            id = repo_id,
+            logical_id = logical_id,
+            repodata = repodata,
+            gpg_keys = gpg_keys,
+            base_url = base_url,
+            all_rpms = rpm_infos,
+            dnf_conf_json = actions.write_json("dnf_conf.json", dnf_conf, has_content_based_path = False),
+        ),
+        offline = offline,
+        plain_repodata = plain_repodata,
+        repodata = repodata,
+    )
 
+def repo_sub_targets(old: struct) -> dict[str, list[Provider]]:
+    return {
+        "offline": [DefaultInfo(default_outputs = [old.offline])],
+        "plain_repodata": [DefaultInfo(default_outputs = [old.plain_repodata])],
+        "repodata": [DefaultInfo(default_outputs = [old.repodata])],
+    }
+
+def _impl(ctx: AnalysisContext) -> list[Provider]:
+    old = repo_info_from_rpms(
+        actions = ctx.actions,
+        repo_id = dnf_safe_id(ctx.label.name),
+        rpm_infos = [rpm[RpmInfo] for rpm in ctx.attrs.rpms],
+        makecache = ctx.attrs.makecache[RunInfo],
+        makerepo = ctx.attrs.makerepo[RunInfo],
+        base_url = ctx.attrs.base_url,
+        compress = ctx.attrs.compress,
+        dnf_conf = ctx.attrs.dnf_conf,
+        gpg_keys = ctx.attrs.gpg_keys,
+        logical_id = ctx.attrs.logical_id,
+        module_md = ctx.attrs.module_md,
+        plain_repodata = ctx.attrs.repodata,
+    )
     return [
         DefaultInfo(
-            default_outputs = [repodata],
-            sub_targets = {
-                "offline": [DefaultInfo(default_outputs = [offline])],
-                "plain_repodata": [DefaultInfo(default_outputs = [plain_repodata])],
-                "repodata": [DefaultInfo(default_outputs = [repodata])],
-            },
+            default_outputs = [old.repodata],
+            sub_targets = repo_sub_targets(old),
         ),
-        RepoInfo(
-            id = repo_id,
-            logical_id = ctx.attrs.logical_id,
-            repodata = repodata,
-            gpg_keys = ctx.attrs.gpg_keys,
-            base_url = ctx.attrs.base_url,
-            all_rpms = rpm_infos,
-            dnf_conf_json = dnf_conf_json,
-        ),
+        old.info,
     ]
 
 repo_attrs = {

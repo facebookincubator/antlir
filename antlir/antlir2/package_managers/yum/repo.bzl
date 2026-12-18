@@ -180,7 +180,7 @@ def _repo_impl(ctx: AnalysisContext) -> list[Provider]:
         YumRepoInfo(
             dnf_safe_id = repo_id,
             baseurl = baseurl,
-            dnf_conf = ctx.attrs.dnf_conf,
+            dnf_conf_json = ctx.actions.write_json("dnf_conf.json", ctx.attrs.dnf_conf, has_content_based_path = False),
             gpg_keys = [dep[DefaultInfo].default_outputs[0] for dep in ctx.attrs.gpg_keys],
             logical_id = ctx.attrs.logical_id,
             members = member_outputs,

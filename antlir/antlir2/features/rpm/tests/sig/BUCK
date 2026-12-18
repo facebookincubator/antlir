@@ -1,8 +1,8 @@
 load("//antlir/antlir2/bzl/feature:defs.bzl", "feature")
 load("//antlir/antlir2/bzl/image:defs.bzl", "image")
 load("//antlir/antlir2/bzl/package:defs.bzl", "package")
-load("//antlir/antlir2/package_managers/dnf/rules:repo.bzl", "repo")
 load("//antlir/antlir2/package_managers/dnf/rules:rpm.bzl", "rpm")
+load("//antlir/antlir2/package_managers/yum:local_repo.bzl", "local_repo")
 load("//antlir/antlir2/testing:image_test.bzl", "image_rust_test")
 load("//antlir/bzl:build_defs.bzl", "export_file")
 
@@ -104,7 +104,7 @@ rpm(
     version = "0",
 )
 
-repo(
+local_repo(
     name = "repo",
     compress = "none",
     gpg_keys = [

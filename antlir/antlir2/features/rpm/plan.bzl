@@ -16,7 +16,6 @@ load(
     "add_repo_to_tree",
     "best_rpm_artifact",
     "compiler_plan_to_local_repos",
-    "empty_dnf_conf",
     "repodata_only_local_repos",
 )
 load(
@@ -121,7 +120,7 @@ def _build_final_repos_impl(
             repo_id = repo_id,
             repodata = repo_i.repodata,
             gpg_keys = repo_i.gpg_keys,
-            dnf_conf_json = empty_dnf_conf(actions, repo_id),
+            dnf_conf_json = repo_i.dnf_conf_json,
         )
 
     # Materialize old RPMs from transaction
@@ -139,10 +138,10 @@ def _build_final_repos_impl(
                 artifact = best_rpm_artifact(rpm_info = rpm_i, reflink_flavor = reflink_flavor)
                 tree[paths.join(repo_i.id, package_href(nevra, rpm_i.pkgid))] = artifact
 
-    # Snapshotted repos provide each member through the repo rule,
-    # transcoded once per RPM when this configuration supports reflink.
-    # Live repos have no members, so they still download from the href
-    # and checksums the resolver attached to the transaction.
+    # Snapshotted and local repos provide each member through the repo
+    # rule, transcoded once per RPM when this configuration supports
+    # reflink. Live repos have no members, so they still download from
+    # the href and checksums the resolver attached to the transaction.
     for install in tx_content["install"]:
         if install["repo"] == None:
             continue
@@ -163,6 +162,13 @@ def _build_final_repos_impl(
         repo_i = repo_data["repo_info"]
         if nevra in repo_i.members:
             rpm = repo_i.members[nevra]
+        elif isinstance(repo_data["baseurl"], Label):
+            fail(
+                "{} is a local repository and has nowhere to download from, but the transaction wants {} and the repo does not provide it".format(
+                    repo_data["baseurl"],
+                    nevra,
+                )
+            )
         else:
             checksums = install.get("checksums") or {}
             size = install.get("size")
@@ -253,14 +259,16 @@ def plan(
         local_only = bool(parent_layer_contents and parent_layer_contents.subvol_symlink),
     )
 
-    # Separate old and new repos for final repos dir building
+    # Separate old and new repos for final repos dir building. A local
+    # repository provides both, and dnf resolved against its new repodata
+    # above, so it has to be materialized through that provider too.
     old_repo_infos = []
     new_repo_infos = []
     for dep in all_repos:
-        if RepoInfo in dep:
-            old_repo_infos.append(dep[RepoInfo])
-        elif YumRepoInfo in dep:
+        if YumRepoInfo in dep:
             new_repo_infos.append(dep[YumRepoInfo])
+        elif RepoInfo in dep:
+            old_repo_infos.append(dep[RepoInfo])
 
     # If there are any YumRepoInfo repos, use the mixed builder that downloads RPMs
     if new_repo_infos:

@@ -18,15 +18,6 @@ LocalReposInfo = provider(
     }
 )
 
-def empty_dnf_conf(actions: AnalysisActions, repo_id: str) -> Artifact:
-    # YumRepoInfo repos have no dnf.conf overrides yet; materialize an empty
-    # one so dnf setup code can always read dnf_conf.json.
-    return actions.write_json(
-        "dnf_conf_{}.json".format(repo_id),
-        {},
-        has_content_based_path = False,
-    )
-
 def add_repo_to_tree(
     tree: dict[str, typing.Any],
     *,
@@ -63,7 +54,19 @@ def _repodata_only_local_repos_impl(ctx: AnalysisContext) -> list[Provider]:
 
     tree = {}
     for repo in ctx.attrs.repos:
-        if RepoInfo in repo:
+        # A local repository provides both while layers are moving over,
+        # and it should be read through the new one. Checking the old
+        # provider first would leave that path unexercised.
+        if YumRepoInfo in repo:
+            repo_info = repo[YumRepoInfo]
+            add_repo_to_tree(
+                tree,
+                repo_id = repo_info.dnf_safe_id,
+                repodata = repo_info.repodata,
+                gpg_keys = repo_info.gpg_keys,
+                dnf_conf_json = repo_info.dnf_conf_json,
+            )
+        elif RepoInfo in repo:
             repo_info = repo[RepoInfo]
             add_repo_to_tree(
                 tree,
@@ -71,15 +74,6 @@ def _repodata_only_local_repos_impl(ctx: AnalysisContext) -> list[Provider]:
                 repodata = repo_info.repodata,
                 gpg_keys = repo_info.gpg_keys,
                 dnf_conf_json = repo_info.dnf_conf_json,
-            )
-        elif YumRepoInfo in repo:
-            repo_info = repo[YumRepoInfo]
-            add_repo_to_tree(
-                tree,
-                repo_id = repo_info.dnf_safe_id,
-                repodata = repo_info.repodata,
-                gpg_keys = repo_info.gpg_keys,
-                dnf_conf_json = empty_dnf_conf(ctx.actions, repo_info.dnf_safe_id),
             )
         else:
             fail("repo must provide RepoInfo or YumRepoInfo, got {}".format(repo))
@@ -134,14 +128,12 @@ def _compiler_plan_to_local_repos_impl(actions: AnalysisActions, tx: ArtifactVal
     # only the necessary set of repositories cause it to make different,
     # stupid, decisions
     for repo_id, repo_i in all_repos_for_repodata:
-        # dnf_conf_json may not exist for YumRepoInfo, handle both
-        dnf_conf = repo_i.dnf_conf_json if hasattr(repo_i, "dnf_conf_json") else empty_dnf_conf(actions, repo_id)
         add_repo_to_tree(
             tree,
             repo_id = repo_id,
             repodata = repo_i.repodata,
             gpg_keys = repo_i.gpg_keys,
-            dnf_conf_json = dnf_conf,
+            dnf_conf_json = repo_i.dnf_conf_json,
         )
 
     for install in tx_content["install"]:

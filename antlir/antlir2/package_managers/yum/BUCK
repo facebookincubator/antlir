@@ -1,6 +1,21 @@
+load("//antlir/bzl:build_defs.bzl", "python_binary", "third_party")
 load(":repo.bzl", "repo")
 
 oncall("antlir")
+
+python_binary(
+    name = "createrepo",
+    srcs = ["createrepo.py"],
+    main_function = "antlir.antlir2.package_managers.yum.createrepo.main",
+    visibility = ["PUBLIC"],
+    deps = third_party.libraries(
+        [
+            "click",
+            "createrepo-c",
+        ],
+        platform = "pypi",
+    ),
+)
 
 repo(
     name = "almalinux/10.1/BaseOS",

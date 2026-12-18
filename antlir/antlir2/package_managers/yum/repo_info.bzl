@@ -5,10 +5,17 @@
 
 YumRepoInfo = provider(
     fields = {
-        "baseurl": str,
-        # dnf.conf key/value overrides for this repo (eg `module_hotfixes`),
-        # materialized as `dnf_conf.json` next to its repodata.
-        "dnf_conf": provider_field(dict[str, str], default = {}),
+        # Where the repository is, for the packages this analysis did
+        # not materialize as members. A served repository gives its
+        # url. One built locally from rpm targets is already fully on
+        # disk and has nowhere to download anything from, so it gives
+        # its own label instead, which is also how a caller tells the
+        # two apart.
+        "baseurl": str | Label,
+        # dnf.conf key/value overrides for this repo (eg `module_hotfixes`).
+        # The repo rule writes this once, the way the old `RepoInfo` did,
+        # so consumers just put it next to the repodata.
+        "dnf_conf_json": Artifact,
         "dnf_safe_id": str,
         # GPG key artifacts this repo's packages are signed with.
         "gpg_keys": list[Artifact],
