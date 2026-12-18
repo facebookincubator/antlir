@@ -42,6 +42,9 @@ os_t = record(
     target = str,
     has_platform_toolchain = bool,
     python = python_t,
+    # Package managers this os uses, from the repo format down to the
+    # tool: yum repos are read by dnf, which installs rpms.
+    package_managers = list[str],
 )
 
 def _new_os(name: str, **kwargs):
@@ -78,6 +81,7 @@ def _new_os(name: str, **kwargs):
 OSES = [
     _new_os(
         name = "none",
+        package_managers = [],
         select_key = "antlir//antlir/antlir2/os:none",
         flavor = "antlir//antlir/antlir2/flavor:none",
         # TODO: this should have its own build_appliance that doesn't have dnf
@@ -90,6 +94,7 @@ OSES = [
     ),
     _new_os(
         name = "debian-trixie",
+        package_managers = ["apt"],
         # TODO(T256160849) the aarch64 build appliance is not snapshotted yet
         architectures = [new_arch_t("x86_64")],
         flavor = "antlir//antlir/antlir2/flavor/debian-trixie:debian-trixie",
@@ -98,6 +103,7 @@ OSES = [
     ),
     _new_os(
         name = "ubuntu-noble",
+        package_managers = ["apt"],
         # TODO: bootstrap aarch64 build appliance
         architectures = [new_arch_t("x86_64")],
         flavor = "antlir//antlir/antlir2/flavor/ubuntu-noble:ubuntu-noble",
@@ -106,6 +112,7 @@ OSES = [
     ),
     _new_os(
         name = "ubuntu-stonking",
+        package_managers = ["apt"],
         flavor = "antlir//antlir/antlir2/flavor/ubuntu-stonking:ubuntu-stonking",
         has_platform_toolchain = False,  # yikes, this will be a whole can of worms, hope we never need it...
     ),
@@ -115,6 +122,7 @@ if is_facebook:
     OSES.extend([
         _new_os(
             name = "centos9",
+            package_managers = ["yum", "rpm", "dnf"],
             build_appliance = select({
                 "DEFAULT": "antlir//antlir/antlir2/facebook/images/build_appliance/centos9:build-appliance",
                 "antlir//antlir/antlir2/facebook/flavor/centos9:corp": "antlir//antlir/antlir2/facebook/images/build_appliance/centos9_corp:build-appliance",
@@ -124,6 +132,7 @@ if is_facebook:
         ),
         _new_os(
             name = "centos10",
+            package_managers = ["yum", "rpm", "dnf"],
             build_appliance = select({
                 "DEFAULT": "antlir//antlir/antlir2/facebook/images/build_appliance/centos10:build-appliance",
                 "antlir//antlir/antlir2/facebook/flavor/centos10:corp": "antlir//antlir/antlir2/facebook/images/build_appliance/centos10_corp:build-appliance",
@@ -133,6 +142,7 @@ if is_facebook:
         ),
         _new_os(
             name = "eln",
+            package_managers = ["yum", "rpm", "dnf5"],
             has_platform_toolchain = False,
         ),
         # centos8 builds are flaky but it's effectively dead in prod so we don't
@@ -140,37 +150,44 @@ if is_facebook:
         # cousins)
         _new_os(
             name = "centos8",
+            package_managers = ["yum", "rpm", "dnf"],
             architectures = [new_arch_t("x86_64")],
             has_platform_toolchain = False,
         ),
         _new_os(
             name = "rhel8",
+            package_managers = ["yum", "rpm", "dnf"],
             architectures = [new_arch_t("x86_64")],
             has_platform_toolchain = False,
         ),
         _new_os(
             name = "rhel8.8",
+            package_managers = ["yum", "rpm", "dnf"],
             architectures = [new_arch_t("x86_64")],
             has_platform_toolchain = False,
         ),
         _new_os(
             name = "rhel9",
+            package_managers = ["yum", "rpm", "dnf"],
             architectures = [new_arch_t("x86_64")],
             has_platform_toolchain = False,
         ),
         _new_os(
             name = "rhel9.2",
+            package_managers = ["yum", "rpm", "dnf"],
             architectures = [new_arch_t("x86_64")],
             has_platform_toolchain = False,
         ),
         _new_os(
             name = "almalinux9",
+            package_managers = ["yum", "rpm", "dnf"],
             architectures = [new_arch_t("x86_64")],
             build_appliance = "antlir//antlir/antlir2/facebook/images/build_appliance/centos9:build-appliance",
             has_platform_toolchain = False,
         ),
         _new_os(
             name = "almalinux10",
+            package_managers = ["yum", "rpm", "dnf"],
             architectures = [new_arch_t("x86_64")],
             build_appliance = "antlir//antlir/antlir2/facebook/images/build_appliance/centos10:build-appliance",
             has_platform_toolchain = False,

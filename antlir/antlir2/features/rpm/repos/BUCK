@@ -1,0 +1,30 @@
+load("//antlir/antlir2/package_managers/yum:repo.bzl", "repo_set")
+load("//antlir/bzl:build_defs.bzl", "alias")
+load("//antlir/bzl:internal_external.bzl", "internal_external")
+# @oss-disable[end= ]: load("//antlir/distro/platform:defs.bzl", "default_image_platform")
+
+oncall("antlir")
+
+repo_set(
+    name = "empty",
+    repos = [],
+    visibility = ["PUBLIC"],
+)
+
+alias(
+    name = "default-repo-set",
+    actual = internal_external(
+        fb = "//antlir/antlir2/features/rpm/repos/facebook:default-repo-set",
+        oss = ":empty",
+    ),
+    # @oss-disable[end= ]: default_target_platform = default_image_platform(),
+)
+
+alias(
+    name = "default-extra-repo-set",
+    actual = internal_external(
+        fb = "//antlir/antlir2/features/rpm/repos/facebook:default-extra-repo-set",
+        oss = ":empty",
+    ),
+    # @oss-disable[end= ]: default_target_platform = default_image_platform(),
+)
