@@ -323,10 +323,19 @@ def _implicit_image_test(
         lambda labels: labels + _add_outer_labels,
     )
 
+    # Snapshot the caller's explicit opt-in before the buckconfig default
+    # below overwrites a None value; the boot branch must only honor an
+    # explicit True, never an inherited package default.
+    explicit_rootless = rootless
     if rootless == None:
         rootless = get_antlir2_rootless()
 
     if boot:
+        # TODO(T187078382): booted tests still must go through systemd-nspawn
+        # unless the caller explicitly opted into rootless (e.g. for userns
+        # canaries). NB: rootless was already defaulted from the buckconfig
+        # above, so only an explicit caller value counts as opt-in.
+        rootless = explicit_rootless if explicit_rootless != None else False
         image.layer(
             name = "{}--bootable-layer".format(name),
             parent_layer = layer,
@@ -344,9 +353,6 @@ def _implicit_image_test(
             systemd = "unconfigured",
         )
         layer = ":{}--bootable-layer".format(name)
-
-        # TODO(T187078382): booted tests still must go through systemd-nspawn
-        rootless = False
 
     if rootless == False:
         target_compatible_with = selects.apply(
