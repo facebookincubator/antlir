@@ -424,11 +424,11 @@ fn members_starlark(
     Ok(Some(parts.join(" + ")))
 }
 
-/// Indent every line of a rendered `members` expression after the
-/// first by one level. `serde_starlark` renders the list/select at
+/// Indent every line of a rendered attribute expression after the
+/// first by one level. `serde_starlark` renders a standalone value at
 /// indent 0, but it is spliced in as an attribute value (indent 1), so
 /// its entries belong at indent 2, its closing brackets at indent 1.
-fn indent_members_expr(expr: &str) -> String {
+fn indent_attr_expr(expr: &str) -> String {
     let mut lines = expr.lines();
     let mut indented = lines.next().unwrap_or_default().to_owned();
     for line in lines {
@@ -449,7 +449,7 @@ fn attrs_starlark(
     let mut out = String::new();
     for (key, value) in attrs {
         let expr = buck_targets::serde_starlark::to_string(value)?;
-        out.push_str(&format!("    {key} = {},\n", expr.trim()));
+        out.push_str(&format!("    {key} = {},\n", indent_attr_expr(expr.trim())));
     }
     Ok(out)
 }
@@ -509,7 +509,7 @@ fn render_target<T: Serialize>(
     };
     let mut out = String::from(body);
     for (attr, expr) in &members_attrs {
-        out.push_str(&format!("    {attr} = {},\n", indent_members_expr(expr)));
+        out.push_str(&format!("    {attr} = {},\n", indent_attr_expr(expr)));
     }
     out.push_str(&extra_attrs);
     out.push_str(")\n");
@@ -675,7 +675,7 @@ impl buck_targets::ToStarlark for YumRepoSet {
         };
         Ok(format!(
             "{body}    repos = {},\n)\n",
-            indent_members_expr(&repos_starlark(&self.repos_by_arch)?)
+            indent_attr_expr(&repos_starlark(&self.repos_by_arch)?)
         ))
     }
 }
@@ -1169,7 +1169,19 @@ mod tests {
             snapshot_source: None,
             snapshot_settings: settings(),
             visibility: vec!["PUBLIC".to_owned()],
-            attrs: BTreeMap::new(),
+            attrs: BTreeMap::from([
+                (
+                    "dnf_conf".to_owned(),
+                    serde_json::json!({"module_hotfixes": "1"}),
+                ),
+                (
+                    "gpg_keys".to_owned(),
+                    serde_json::json!([
+                        "fbcode//antlir/rpm/facebook:fb_repo_gpg_keys/RPM-GPG-KEY-One",
+                        "fbcode//antlir/rpm/facebook:fb_repo_gpg_keys/RPM-GPG-KEY-Two",
+                    ]),
+                ),
+            ]),
         };
         let starlark = repo.to_starlark().expect("renders");
         // Compressed groups sit at indent 2 and the dict closes at
@@ -1184,8 +1196,12 @@ mod tests {
             "family group should be factored out: {starlark}"
         );
         assert!(
-            starlark.ends_with("    },\n)\n"),
-            "compressed dict and target closing indentation: {starlark}"
+            starlark.contains("    },\n    dnf_conf = {\n        \"module_hotfixes\": \"1\",\n    },\n    gpg_keys = [\n        \""),
+            "spliced attrs indentation: {starlark}"
+        );
+        assert!(
+            starlark.ends_with("    ],\n)\n"),
+            "attrs and target closing indentation: {starlark}"
         );
         let groups = compress_members(&repo.members, &YUM_ARCH_NAMES)
             .expect("compressible")

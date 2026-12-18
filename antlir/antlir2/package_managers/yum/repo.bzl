@@ -13,6 +13,7 @@ load(
 )
 load("//antlir/antlir2/package_managers/snapshot:members.bzl", "expand_members")
 load("//antlir/antlir2/package_managers/snapshot:snapshottable.bzl", "SnapshottableInfo")
+load(":repo_info.bzl", _YumRepoInfo = "YumRepoInfo", _YumRepoSetInfo = "YumRepoSetInfo")
 load(":repodata.bzl", "download_repodata")
 
 # Per-snapshot-run cache buster for the nondeterministic repomd.xml
@@ -22,27 +23,8 @@ load(":repodata.bzl", "download_repodata")
 # usual cache behaviour.
 _SNAPSHOT_CACHE_BUSTER = read_config("antlir_snapshot", "cache_buster", "")
 
-YumRepoInfo = provider(
-    fields = {
-        "baseurl": str,
-        "dnf_safe_id": str,
-        # GPG key artifacts this repo's packages are signed with.
-        "gpg_keys": list[Artifact],
-        # Member .rpm artifacts keyed by `{name}_{version}_{arch}`. This is
-        # the view for the current analysis arch: only members for this
-        # arch (plus arch-independent ones like `noarch`) are present.
-        "members": dict[str, Artifact],
-        "packages_json": Artifact,
-        "repodata": Artifact,
-        # The upstream repodata directory (`repodata/` subtree, as
-        # published), before solv files are added for dnf.
-        "repodata_dir": Artifact,
-        # Checksums pinning this repo's repomd.xml entrypoint (empty for
-        # upstream repos). The snapshotter compares these against the new
-        # tree's repomd.xml for its cheap unchanged check.
-        "repomd_checksums": dict[str, str],
-    }
-)
+YumRepoInfo = _YumRepoInfo
+YumRepoSetInfo = _YumRepoSetInfo
 
 def _repo_impl(ctx: AnalysisContext) -> list[Provider]:
     baseurl = ctx.attrs.baseurl
@@ -160,6 +142,10 @@ def _repo_impl(ctx: AnalysisContext) -> list[Provider]:
     attrs = {}
     if ctx.attrs.gpg_keys:
         attrs["gpg_keys"] = [str(dep.label.raw_target()) for dep in ctx.attrs.gpg_keys]
+    if ctx.attrs.logical_id:
+        attrs["logical_id"] = ctx.attrs.logical_id
+    if ctx.attrs.dnf_conf:
+        attrs["dnf_conf"] = ctx.attrs.dnf_conf
 
     return [
         DefaultInfo(
@@ -180,7 +166,9 @@ def _repo_impl(ctx: AnalysisContext) -> list[Provider]:
         YumRepoInfo(
             dnf_safe_id = repo_id,
             baseurl = baseurl,
+            dnf_conf = ctx.attrs.dnf_conf,
             gpg_keys = [dep[DefaultInfo].default_outputs[0] for dep in ctx.attrs.gpg_keys],
+            logical_id = ctx.attrs.logical_id,
             members = member_outputs,
             packages_json = repodata.packages_json,
             repomd_checksums = ctx.attrs.repomd_checksums,
@@ -208,10 +196,21 @@ _repo = rule(
             doc = "Architectures this repo supports (used as `{arch}` placeholder values).",
         ),
         "baseurl": attrs.string(),
+        "dnf_conf": attrs.dict(
+            attrs.string(),
+            attrs.string(),
+            default = {},
+            doc = 'dnf.conf key/value overrides for this repo (e.g. `{"module_hotfixes": "1"}`). Exposed via `YumRepoInfo` and preserved on generated targets via `SnapshottableInfo.attrs`.',
+        ),
         "gpg_keys": attrs.list(
             attrs.dep(),
             default = [],
             doc = "GPG key targets (e.g. from `fbcode//antlir/rpm/facebook:fb_repo_gpg_keys/...`) that this repo's packages are signed with. Exposed via `YumRepoInfo` and referenced by generated targets via `SnapshottableInfo.attrs`.",
+        ),
+        "logical_id": attrs.option(
+            attrs.string(),
+            default = None,
+            doc = "This repo's name in dnf.conf (e.g. `nvidia`). Layers name extra and excluded repos by it, so the sync that reads dnf.conf has to record it here; it is not recoverable from the baseurl. Preserved on generated targets via `SnapshottableInfo.attrs`.",
         ),
         "members": attrs.list(
             attrs.string(),
@@ -304,15 +303,6 @@ def repo(name, arches = None, **kwargs):
     else:
         _repo_with_default_target_platform(name = name, arches = arches, **kwargs)
 
-YumRepoSetInfo = provider(
-    fields = {
-        # Member repos keyed by target name. Dependencies rather than
-        # providers, since consumers need the labels too -- the
-        # snapshotter has to name every member it snapshots.
-        "repos": dict[str, Dependency],
-    }
-)
-
 def _repo_set_impl(ctx: AnalysisContext) -> list[Provider]:
     repos = {}
 
@@ -326,8 +316,13 @@ def _repo_set_impl(ctx: AnalysisContext) -> list[Provider]:
     for dep in ctx.attrs.repo_sets:
         for name, repo_dep in dep[YumRepoSetInfo].repos.items():
             _add(name, repo_dep)
+
     return [
-        DefaultInfo(),
+        DefaultInfo(
+            sub_targets = {
+                "repo": [DefaultInfo(sub_targets = {repo[YumRepoInfo].logical_id or name: repo.providers for name, repo in repos.items()})],
+            },
+        ),
         YumRepoSetInfo(repos = repos),
     ]
 
