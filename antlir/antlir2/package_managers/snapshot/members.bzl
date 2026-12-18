@@ -32,7 +32,7 @@ def expand_members(
         for entry in entries:
             rest, arches = entry.split("|")
             stem = prefix + rest
-            if "a" in arches:
+            if "a" in arches or ("b" in arches and current_arch == arch_names[1]) or ("c" in arches and current_arch == arch_names[2]):
                 out.append(stem + "_" + arch_names[0])
             if "x" in arches and current_arch == arch_names[1]:
                 out.append(stem + "_" + arch_names[1])

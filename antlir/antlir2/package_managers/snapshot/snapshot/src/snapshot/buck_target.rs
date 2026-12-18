@@ -100,6 +100,11 @@ pub struct YumRepo {
     /// serde skips it.
     #[serde(default, skip_serializing)]
     pub members: BTreeMap<String, String>,
+    /// Repository arches whose repodata contained each member. A
+    /// noarch package can appear in only one arch's repo, so package
+    /// arch alone can't say where the rule may declare it.
+    #[serde(default, skip_serializing)]
+    pub member_repo_arches: BTreeMap<String, BTreeSet<String>>,
     /// Package names exposed as individually-buildable
     /// `package_aliases_subtargets` (resolved by name, first match wins).
     #[serde(
@@ -211,13 +216,26 @@ struct CompressedMembers {
 /// uncompressed.
 fn compress_members(
     members: &BTreeMap<String, String>,
+    member_repo_arches: &BTreeMap<String, BTreeSet<String>>,
     arch_names: &MemberArchNames,
 ) -> Option<CompressedMembers> {
     let mut stem_masks: BTreeMap<String, u8> = BTreeMap::new();
     let mut plain: BTreeMap<String, String> = BTreeMap::new();
     for (nevra, arch) in members {
         let bit = if arch == arch_names.independent {
-            1
+            match member_repo_arches.get(nevra) {
+                Some(repo_arches)
+                    if repo_arches.len() == 1 && repo_arches.contains(arch_names.x86) =>
+                {
+                    8
+                }
+                Some(repo_arches)
+                    if repo_arches.len() == 1 && repo_arches.contains(arch_names.arm) =>
+                {
+                    16
+                }
+                _ => 1,
+            }
         } else if arch == arch_names.x86 {
             2
         } else if arch == arch_names.arm {
@@ -296,7 +314,7 @@ fn compress_members(
     let mut groups: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (stem, prefix) in assigned {
         let mask = stem_masks[stem];
-        let arches: String = [(1, 'a'), (2, 'x'), (4, 'r')]
+        let arches: String = [(1, 'a'), (8, 'b'), (16, 'c'), (2, 'x'), (4, 'r')]
             .into_iter()
             .filter(|(bit, _)| mask & bit != 0)
             .map(|(_, c)| c)
@@ -353,9 +371,10 @@ fn stem_prefixes(stem: &str) -> Vec<&str> {
 /// `members` list.
 fn members_compressed_starlark(
     members: &BTreeMap<String, String>,
+    member_repo_arches: &BTreeMap<String, BTreeSet<String>>,
     arch_names: &MemberArchNames,
 ) -> Result<Option<(String, BTreeMap<String, String>)>, buck_targets::Error> {
-    let Some(compressed) = compress_members(members, arch_names) else {
+    let Some(compressed) = compress_members(members, member_repo_arches, arch_names) else {
         return Ok(None);
     };
     Ok(Some((
@@ -375,6 +394,7 @@ fn members_compressed_starlark(
 /// impossible (single-arch repos, unknown arches).
 fn members_starlark(
     members: &BTreeMap<String, String>,
+    member_repo_arches: &BTreeMap<String, BTreeSet<String>>,
 ) -> Result<Option<String>, buck_targets::Error> {
     if members.is_empty() {
         return Ok(None);
@@ -388,6 +408,7 @@ fn members_starlark(
         .values()
         .map(|a| a.as_str())
         .filter(|a| !ARCH_INDEPENDENT.contains(a))
+        .chain(member_repo_arches.values().flatten().map(|a| a.as_str()))
         .collect();
     if binary_arches.len() < 2 || binary_arches.iter().any(|a| cpu_constraint(a).is_none()) {
         return Ok(Some(render_list(&members.keys().cloned().collect())?));
@@ -396,8 +417,19 @@ fn members_starlark(
     let mut independent: BTreeSet<String> = BTreeSet::new();
     let mut by_arch: BTreeMap<Label, Vec<String>> = BTreeMap::new();
     for (nevra, arch) in members {
-        if ARCH_INDEPENDENT.contains(&arch.as_str()) {
+        if ARCH_INDEPENDENT.contains(&arch.as_str())
+            && member_repo_arches.get(nevra).is_none_or(|a| a.len() != 1)
+        {
             independent.insert(nevra.clone());
+        } else if ARCH_INDEPENDENT.contains(&arch.as_str()) {
+            let repo_arch = member_repo_arches[nevra]
+                .iter()
+                .next()
+                .expect("one repo arch");
+            by_arch
+                .entry(cpu_constraint(repo_arch).expect("checked above"))
+                .or_default()
+                .push(nevra.clone());
         } else {
             by_arch
                 .entry(cpu_constraint(arch).expect("checked above"))
@@ -464,6 +496,7 @@ fn attrs_starlark(
 fn render_target<T: Serialize>(
     target: &T,
     members: &BTreeMap<String, String>,
+    member_repo_arches: &BTreeMap<String, BTreeSet<String>>,
     arch_names: &MemberArchNames,
     attrs: &BTreeMap<String, serde_json::Value>,
 ) -> Result<String, buck_targets::Error> {
@@ -475,14 +508,14 @@ fn render_target<T: Serialize>(
     let members_attrs: Vec<(&str, String)> = if members.is_empty() {
         Vec::new()
     } else {
-        let plain = members_starlark(members)?;
+        let plain = members_starlark(members, member_repo_arches)?;
         // The compressed form brings its unrepresentable members along
         // as a plain list, so the size comparison has to count both.
-        let compressed = members_compressed_starlark(members, arch_names)?
+        let compressed = members_compressed_starlark(members, member_repo_arches, arch_names)?
             .map(
                 |(groups, leftover)| -> Result<Vec<(&str, String)>, buck_targets::Error> {
                     let mut attrs = Vec::new();
-                    if let Some(plain) = members_starlark(&leftover)? {
+                    if let Some(plain) = members_starlark(&leftover, member_repo_arches)? {
                         attrs.push(("members", plain));
                     }
                     attrs.push(("members_compressed", groups));
@@ -518,7 +551,13 @@ fn render_target<T: Serialize>(
 
 impl buck_targets::ToStarlark for YumRepo {
     fn to_starlark(&self) -> Result<String, buck_targets::Error> {
-        render_target(self, &self.members, &YUM_ARCH_NAMES, &self.attrs)
+        render_target(
+            self,
+            &self.members,
+            &self.member_repo_arches,
+            &YUM_ARCH_NAMES,
+            &self.attrs,
+        )
     }
 }
 
@@ -562,6 +601,11 @@ pub struct DebSuite {
     /// serde skips it.
     #[serde(default, skip_serializing)]
     pub members: BTreeMap<String, String>,
+    /// Repository arches whose repodata contained each member. A
+    /// noarch package can appear in only one arch's repo, so package
+    /// arch alone can't say where the rule may declare it.
+    #[serde(default, skip_serializing)]
+    pub member_repo_arches: BTreeMap<String, BTreeSet<String>>,
     #[serde(
         default,
         skip_serializing_if = "BTreeSet::is_empty",
@@ -586,7 +630,13 @@ pub struct DebSuite {
 
 impl buck_targets::ToStarlark for DebSuite {
     fn to_starlark(&self) -> Result<String, buck_targets::Error> {
-        render_target(self, &self.members, &DEB_ARCH_NAMES, &self.attrs)
+        render_target(
+            self,
+            &self.members,
+            &self.member_repo_arches,
+            &DEB_ARCH_NAMES,
+            &self.attrs,
+        )
     }
 }
 
@@ -810,7 +860,11 @@ mod tests {
                 let (rest, arches) = entry.split_once('|').expect("entry has arch letters");
                 let stem = format!("{prefix}{rest}");
                 for (spelling, letter) in spellings {
-                    if arches.contains(letter) && (letter == 'a' || spelling == current_arch) {
+                    if (arches.contains(letter) && (letter == 'a' || spelling == current_arch))
+                        || (letter == 'a'
+                            && ((arches.contains('b') && current_arch == arch_names.x86)
+                                || (arches.contains('c') && current_arch == arch_names.arm)))
+                    {
                         out.insert(format!("{stem}_{spelling}"));
                     }
                 }
@@ -829,6 +883,7 @@ mod tests {
             arches: vec!["x86_64".to_owned(), "aarch64".to_owned()],
             baseurl: "https://example.com/{arch}/".to_owned(),
             members: BTreeMap::new(),
+            member_repo_arches: BTreeMap::new(),
             package_aliases_subtargets: BTreeSet::new(),
             repomd_checksums: RepomdChecksums::Single(cs),
             snapshot_source: None,
@@ -899,6 +954,7 @@ mod tests {
             arches: vec!["x86_64".to_owned()],
             baseurl: "https://example.com/{arch}/".to_owned(),
             members: BTreeMap::new(),
+            member_repo_arches: BTreeMap::new(),
             package_aliases_subtargets: BTreeSet::new(),
             repomd_checksums: RepomdChecksums::Single(Checksums::new_sha256(hex!(
                 "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -1007,6 +1063,7 @@ mod tests {
             arches: vec!["aarch64".to_owned(), "x86_64".to_owned()],
             baseurl: "https://example.com/{arch}/".to_owned(),
             members,
+            member_repo_arches: BTreeMap::new(),
             package_aliases_subtargets: subtargets,
             repomd_checksums: repomd,
             snapshot_source: None,
@@ -1052,6 +1109,7 @@ mod tests {
             distribution: "trixie".to_owned(),
             inrelease_checksums: cs,
             members: BTreeMap::from([("bash_5.2-5_amd64".to_owned(), "amd64".to_owned())]),
+            member_repo_arches: BTreeMap::new(),
             package_aliases_subtargets: BTreeSet::new(),
             snapshot_source: None,
             snapshot_settings: settings(),
@@ -1105,6 +1163,7 @@ mod tests {
                 ("data_1.0_all".to_owned(), "all".to_owned()),
                 ("onlyx_1.0_amd64".to_owned(), "amd64".to_owned()),
             ]),
+            member_repo_arches: BTreeMap::new(),
             package_aliases_subtargets: BTreeSet::new(),
             snapshot_source: None,
             snapshot_settings: settings(),
@@ -1123,7 +1182,7 @@ mod tests {
             !starlark.contains("bash_5.2-5_amd64"),
             "full nevras should not appear: {starlark}"
         );
-        let groups = compress_members(&suite.members, &DEB_ARCH_NAMES)
+        let groups = compress_members(&suite.members, &BTreeMap::new(), &DEB_ARCH_NAMES)
             .expect("compressible")
             .groups;
         for (current, arches) in [
@@ -1164,6 +1223,7 @@ mod tests {
             arches: vec!["aarch64".to_owned(), "x86_64".to_owned()],
             baseurl: "https://example.com/{arch}/".to_owned(),
             members,
+            member_repo_arches: BTreeMap::new(),
             package_aliases_subtargets: BTreeSet::new(),
             repomd_checksums: RepomdChecksums::Single(cs),
             snapshot_source: None,
@@ -1203,7 +1263,7 @@ mod tests {
             starlark.ends_with("    ],\n)\n"),
             "attrs and target closing indentation: {starlark}"
         );
-        let groups = compress_members(&repo.members, &YUM_ARCH_NAMES)
+        let groups = compress_members(&repo.members, &BTreeMap::new(), &YUM_ARCH_NAMES)
             .expect("compressible")
             .groups;
         assert_eq!(
@@ -1226,7 +1286,7 @@ mod tests {
             ("bash_5.2-5_aarch64".to_owned(), "aarch64".to_owned()),
             ("onlyarm_1.0-1_aarch64".to_owned(), "aarch64".to_owned()),
         ]);
-        let groups = compress_members(&members, &YUM_ARCH_NAMES)
+        let groups = compress_members(&members, &BTreeMap::new(), &YUM_ARCH_NAMES)
             .expect("compressible")
             .groups;
         // The stem shared by both binary arches is stored once.
@@ -1264,7 +1324,7 @@ mod tests {
             }
         }
         members.insert("zz-data_1.0-1_all".to_owned(), "all".to_owned());
-        let groups = compress_members(&members, &DEB_ARCH_NAMES)
+        let groups = compress_members(&members, &BTreeMap::new(), &DEB_ARCH_NAMES)
             .expect("compressible")
             .groups;
         let family = groups
@@ -1295,10 +1355,10 @@ mod tests {
             );
         }
         // Compressed rendering must actually shrink the plain one.
-        let plain = members_starlark(&members)
+        let plain = members_starlark(&members, &BTreeMap::new())
             .expect("renders")
             .expect("non-empty");
-        let compressed = members_compressed_starlark(&members, &DEB_ARCH_NAMES)
+        let compressed = members_compressed_starlark(&members, &BTreeMap::new(), &DEB_ARCH_NAMES)
             .expect("renders")
             .expect("compressed");
         assert!(
@@ -1323,7 +1383,7 @@ mod tests {
                 "amd64".to_owned(),
             );
         }
-        let groups = compress_members(&members, &DEB_ARCH_NAMES)
+        let groups = compress_members(&members, &BTreeMap::new(), &DEB_ARCH_NAMES)
             .expect("compressible")
             .groups;
         assert!(
@@ -1375,7 +1435,7 @@ mod tests {
                 "aarch64".to_owned(),
             );
         }
-        let groups = compress_members(&members, &YUM_ARCH_NAMES)
+        let groups = compress_members(&members, &BTreeMap::new(), &YUM_ARCH_NAMES)
             .expect("compressible")
             .groups;
         for prefix in [
@@ -1463,7 +1523,7 @@ mod tests {
                 "aarch64".to_owned(),
             );
         }
-        let groups = compress_members(&members, &YUM_ARCH_NAMES)
+        let groups = compress_members(&members, &BTreeMap::new(), &YUM_ARCH_NAMES)
             .expect("compressible")
             .groups;
         assert!(
@@ -1569,7 +1629,7 @@ mod tests {
             ("bash_5.2-5_amd64".to_owned(), "amd64".to_owned()),
             ("data_1.0_all".to_owned(), "all".to_owned()),
         ]);
-        let groups = compress_members(&single, &DEB_ARCH_NAMES)
+        let groups = compress_members(&single, &BTreeMap::new(), &DEB_ARCH_NAMES)
             .expect("compressible")
             .groups;
         assert_eq!(
@@ -1593,7 +1653,8 @@ mod tests {
         mixed.insert("acme-legacy_0:1-1_i386".to_owned(), "i386".to_owned());
         mixed.insert("acme-older_0:1-1_i686".to_owned(), "i686".to_owned());
         mixed.insert("ba|sh_0:1-1_x86_64".to_owned(), "x86_64".to_owned());
-        let compressed = compress_members(&mixed, &YUM_ARCH_NAMES).expect("mostly compressible");
+        let compressed = compress_members(&mixed, &BTreeMap::new(), &YUM_ARCH_NAMES)
+            .expect("mostly compressible");
         assert_eq!(
             compressed.groups.get("acme-widget_0:").map(Vec::len),
             Some(20),
@@ -1613,6 +1674,7 @@ mod tests {
             arches: vec!["x86_64".to_owned()],
             baseurl: "https://example.com/{arch}/".to_owned(),
             members: mixed,
+            member_repo_arches: BTreeMap::new(),
             package_aliases_subtargets: BTreeSet::new(),
             repomd_checksums: RepomdChecksums::Single(Checksums::new_sha256(hex!(
                 "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -1629,7 +1691,10 @@ mod tests {
             "both forms render together: {starlark}"
         );
         // Nothing representable at all still means no compressed form.
-        assert_eq!(compress_members(&compressed.plain, &YUM_ARCH_NAMES), None);
+        assert_eq!(
+            compress_members(&compressed.plain, &BTreeMap::new(), &YUM_ARCH_NAMES),
+            None
+        );
     }
 
     #[test]
@@ -1647,6 +1712,7 @@ mod tests {
             arches: vec!["x86_64".to_owned()],
             baseurl: "https://example.com/{arch}/".to_owned(),
             members: BTreeMap::new(),
+            member_repo_arches: BTreeMap::new(),
             package_aliases_subtargets: set,
             repomd_checksums: RepomdChecksums::Single(cs),
             snapshot_source: None,
@@ -1697,5 +1763,40 @@ mod tests {
         ])
         .expect_err("duplicate arch should bail");
         assert!(err.to_string().contains("duplicate"));
+    }
+    #[test]
+    fn arch_independent_member_keeps_its_repository_arch() {
+        let members = BTreeMap::from([
+            (
+                "iptables-services_0:1_noarch".to_owned(),
+                "noarch".to_owned(),
+            ),
+            ("shared_0:1_noarch".to_owned(), "noarch".to_owned()),
+        ]);
+        let repo_arches = BTreeMap::from([
+            (
+                "iptables-services_0:1_noarch".to_owned(),
+                BTreeSet::from(["aarch64".to_owned()]),
+            ),
+            (
+                "shared_0:1_noarch".to_owned(),
+                BTreeSet::from(["aarch64".to_owned(), "x86_64".to_owned()]),
+            ),
+        ]);
+        let groups = compress_members(&members, &repo_arches, &YUM_ARCH_NAMES)
+            .expect("compressible")
+            .groups;
+        assert_eq!(
+            expand_for_test(&groups, &YUM_ARCH_NAMES, "x86_64"),
+            BTreeSet::from(["shared_0:1_noarch".to_owned()]),
+        );
+        assert_eq!(
+            expand_for_test(&groups, &YUM_ARCH_NAMES, "aarch64").len(),
+            2
+        );
+        let plain = members_starlark(&members, &repo_arches)
+            .expect("renders")
+            .expect("plain members");
+        assert!(plain.contains("ovr_config//cpu:arm64"), "{plain}");
     }
 }

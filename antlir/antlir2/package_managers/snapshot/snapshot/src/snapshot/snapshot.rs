@@ -364,17 +364,24 @@ impl Snapshot {
                         arch_results.push(ar);
                         overall_pb.inc(1);
                     }
-                    let index_paths: Vec<PathBuf> = target
+                    let index_paths: Vec<(Option<String>, PathBuf)> = target
                         .arches
                         .iter()
-                        .flat_map(|a| a.packages_indexes.clone())
+                        .flat_map(|a| {
+                            a.packages_indexes
+                                .iter()
+                                .cloned()
+                                .map(move |path| (Some(a.arch.clone()), path))
+                        })
                         .collect();
                     let dropped: std::collections::BTreeSet<String> = arch_results
                         .iter()
                         .flat_map(|r| r.dropped.iter().cloned())
                         .collect();
-                    let members = read_member_nevras(&project_root, &index_paths, &dropped).await?;
-                    let dt = generate_yum_target(target, &arch_results, members)?;
+                    let (members, member_repo_arches) =
+                        read_member_nevras(&project_root, &index_paths, &dropped).await?;
+                    let dt =
+                        generate_yum_target(target, &arch_results, members, member_repo_arches)?;
                     described.push(dt);
                 }
                 RepoKind::Deb => {
@@ -384,9 +391,14 @@ impl Snapshot {
                     let deb_result =
                         snapshot_deb_target(target, &project_root, fb, self.concurrency).await?;
                     suite_pb.finish_with_message(format!("Snapshotted {}", target.target_name));
-                    let mut members = read_member_nevras(
+                    let (mut members, member_repo_arches) = read_member_nevras(
                         &project_root,
-                        &target.packages_indexes,
+                        &target
+                            .packages_indexes
+                            .iter()
+                            .cloned()
+                            .map(|path| (None, path))
+                            .collect::<Vec<_>>(),
                         &deb_result.dropped,
                     )
                     .await?;
@@ -394,7 +406,7 @@ impl Snapshot {
                         let allowlist = read_allowlist(&project_root, allowlist)?;
                         members.retain(|nevra, _| allowlist.contains(nevra));
                     }
-                    let dt = generate_deb_target(target, &deb_result, members)?;
+                    let dt = generate_deb_target(target, &deb_result, members, member_repo_arches)?;
                     described.push(dt);
                     overall_pb.inc(1);
                 }
@@ -782,13 +794,16 @@ async fn read_all_entries(project_root: &Path, paths: &[PathBuf]) -> Result<Vec<
 /// strings to map members back to files).
 async fn read_member_nevras(
     project_root: &Path,
-    paths: &[PathBuf],
+    paths: &[(Option<String>, PathBuf)],
     exclude: &std::collections::BTreeSet<String>,
-) -> Result<BTreeMap<String, String>> {
+) -> Result<(
+    BTreeMap<String, String>,
+    BTreeMap<String, std::collections::BTreeSet<String>>,
+)> {
     let project_root_owned = project_root.to_owned();
     let paths_owned = paths.to_owned();
     let exclude = exclude.clone();
-    tokio::task::spawn_blocking(move || -> Result<BTreeMap<String, String>> {
+    tokio::task::spawn_blocking(move || -> Result<(BTreeMap<String, String>, BTreeMap<String, std::collections::BTreeSet<String>>)> {
         use cap_std::fs::Dir;
         let dir = Dir::open_ambient_dir(&project_root_owned, cap_std::ambient_authority())
             .with_context(|| {
@@ -798,7 +813,8 @@ async fn read_member_nevras(
                 )
             })?;
         let mut members = BTreeMap::new();
-        for rel in &paths_owned {
+        let mut repo_arches: BTreeMap<String, std::collections::BTreeSet<String>> = BTreeMap::new();
+        for (repo_arch, rel) in &paths_owned {
             let contents = dir
                 .read_to_string(rel)
                 .with_context(|| format!("failed to read {}", rel.display()))?;
@@ -808,10 +824,14 @@ async fn read_member_nevras(
                 if exclude.contains(&pkg.filename) {
                     continue;
                 }
-                members.insert(pkg.nevra(), pkg.architecture.clone());
+                let nevra = pkg.nevra();
+                members.insert(nevra.clone(), pkg.architecture.clone());
+                if let Some(repo_arch) = repo_arch {
+                    repo_arches.entry(nevra).or_default().insert(repo_arch.clone());
+                }
             }
         }
-        Ok(members)
+        Ok((members, repo_arches))
     })
     .await
     .context("spawn_blocking failed")?
@@ -932,6 +952,7 @@ fn generate_yum_target(
     target: &TargetConfig,
     arch_results: &[ArchResult],
     members: BTreeMap<String, String>,
+    member_repo_arches: BTreeMap<String, std::collections::BTreeSet<String>>,
 ) -> Result<DescribedTarget> {
     if arch_results.is_empty() {
         bail!("no architectures found for target {}", target.target_name);
@@ -964,6 +985,7 @@ fn generate_yum_target(
         arches: arch_names,
         baseurl,
         members,
+        member_repo_arches,
         package_aliases_subtargets,
         repomd_checksums,
         snapshot_source,
@@ -982,6 +1004,7 @@ fn generate_deb_target(
     target: &TargetConfig,
     result: &DebResult,
     members: BTreeMap<String, String>,
+    member_repo_arches: BTreeMap<String, std::collections::BTreeSet<String>>,
 ) -> Result<DescribedTarget> {
     let tree_base_url = target
         .snapshot_settings
@@ -1005,6 +1028,7 @@ fn generate_deb_target(
         distribution,
         inrelease_checksums: result.inrelease_checksums.clone(),
         members,
+        member_repo_arches,
         package_aliases_subtargets,
         snapshot_source,
         snapshot_settings,
