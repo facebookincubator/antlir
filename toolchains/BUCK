@@ -116,7 +116,7 @@ download_rust_toolchain(
         actual = "antlir//flavor/{}:build-appliance".format(os),
         visibility = ["PUBLIC"],
     )
-    for os in ["centos9", "debian-trixie", "ubuntu-noble", "ubuntu-stonking"]
+    for os in ["centos9", "centos10", "debian-trixie", "ubuntu-noble", "ubuntu-stonking"]
 ]
 
 # The build appliance package rules package with (antlir//antlir/antlir2/antlir2_packager:packager-appliance)

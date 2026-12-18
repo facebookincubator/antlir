@@ -1,5 +1,5 @@
 load("//antlir/antlir2/bzl/flavor:defs.bzl", "flavor")
-load("//antlir/bzl:build_defs.bzl", "buck_genrule", "http_file")
+load("//antlir/bzl:build_defs.bzl", "buck_genrule", "http_archive")
 load("//antlir/antlir2/bzl/image:defs.bzl", "image")
 load("//antlir/antlir2/bzl/package:defs.bzl", "package")
 load("//antlir/antlir2/bzl/image:build_appliance.bzl", "build_appliance")
@@ -12,30 +12,35 @@ flavor(
     visibility = ["PUBLIC"],
 )
 
-sha256 = "7452ceb83b0fab84b5d35a812e77cb30d8b926ab9a93ad2c1326381546c55aa1"
-sha1 = "19ac3d98741421a316988d03fea13c38489aa630"
-
 http_archive(
     name = "build-appliance.tar.zst",
-    urls = [
-        "https://antlir.s3.us-east-2.amazonaws.com/build_appliance/" +
-        "centos10_{}.tar.zst".format(sha256),
-    ],
-    sha256 = sha256,
-    sha1 = sha1,
+    urls = select({
+        "ovr_config//cpu:arm64": [
+            "https://github.com/facebookincubator/antlir/releases/download/bootstrap-build-appliance-2/build-appliance-centos10-aarch64.tar.zst",
+        ],
+        "ovr_config//cpu:x86_64": [
+            "https://github.com/facebookincubator/antlir/releases/download/bootstrap-build-appliance-2/build-appliance-centos10-x86_64.tar.zst",
+        ],
+    }),
+    sha256 = select({
+        "ovr_config//cpu:arm64": "5aa9c939cdc21535451e3e42c167a8455bc38d0aaae7c5e8877dbc76b7e27b85",
+        "ovr_config//cpu:x86_64": "34ab1b9d1d0b705613b4bf5e0716faf894b41263da94a14378fd4ad819847b5f",
+    }),
 )
 
+# Images build with the prebuilt appliance, the way the debian/ubuntu
+# flavors work. The .layer below rebuilds the next appliance (packaged
+# as build-appliance.impl.tar.zst for upload); it provides LayerInfo,
+# not BuildApplianceInfo, so it cannot be what this name refers to.
 build_appliance(
-    name = "build-appliance.prebuilt",
+    name = "build-appliance",
     src = ":build-appliance.tar.zst",
-    visibility = [
-        "antlir//antlir/antlir2/flavor:none",
-    ],
+    visibility = ["PUBLIC"],
 )
 
 image.layer(
-    name = "build-appliance",
-    build_appliance = ":build-appliance.prebuilt",
+    name = "build-appliance.layer",
+    build_appliance = ":build-appliance",
     features = [
         "//antlir/antlir2/build_appliance:features",
     ],
@@ -43,7 +48,7 @@ image.layer(
 
 package.unprivileged_dir(
     name = "build-appliance.dir",
-    layer = ":build-appliance",
+    layer = ":build-appliance.layer",
 )
 
 buck_genrule(
