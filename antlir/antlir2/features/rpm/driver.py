@@ -15,6 +15,7 @@
 # ensure that we're using the same python that dnf itself is using
 
 import copy
+import ctypes
 import json
 import os
 import re
@@ -81,6 +82,47 @@ _UNSIGNED_RPMS = {
     "antlir2-chef",
     "antlir2-chef-always-cleanup",
 }
+
+
+# personality(2) flag that turns off address space randomization for the
+# calling process's future execs, and the value that only reads the persona.
+_ADDR_NO_RANDOMIZE = 0x0040000
+_PERSONALITY_QUERY = 0xFFFFFFFF
+
+
+def _personality(persona: int) -> int:
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.personality.argtypes = [ctypes.c_ulong]
+    libc.personality.restype = ctypes.c_int
+    return libc.personality(persona)
+
+
+def _disable_aslr_for_scriptlets():
+    """
+    Turn off ASLR for the processes librpm forks to run scriptlets, and return
+    the previous persona so the caller can restore it (None if unchanged).
+
+    EL8's glibc 2.28 /sbin/ldconfig is static-pie. With ASLR on, current
+    kernels occasionally map [vvar]/[vdso] right after its .bss, so its first
+    brk() fails. glibc 2.28 does not check that failure while it sets up TLS,
+    so ldconfig segfaults (signal 11) before main(). EL8 *-libs packages run
+    ldconfig as %post, so a random one of them fails the transaction
+    (T296933829). ASLR buys nothing in a build-time install root.
+
+    This is best effort: a sandbox that filters personality(2) (it returns
+    ENOSYS or EPERM there) just keeps today's behavior.
+    """
+    current = _personality(_PERSONALITY_QUERY)
+    if current != -1 and current & _ADDR_NO_RANDOMIZE:
+        return None
+    if current == -1 or _personality(current | _ADDR_NO_RANDOMIZE) == -1:
+        print(
+            "antlir2: could not disable ASLR for rpm scriptlets: "
+            + os.strerror(ctypes.get_errno()),
+            file=sys.stderr,
+        )
+        return None
+    return current
 
 
 _SCRIPTLET_ERROR_RE = re.compile(r"^Error in (\S+) scriptlet in rpm package (.*)$")
@@ -546,6 +588,7 @@ def driver(spec) -> None:
             | librpm.RPMPROB_FILTER_OLDPACKAGE
             | librpm.RPMPROB_FILTER_REPLACEPKG
         )
+    previous_personality = _disable_aslr_for_scriptlets()
     try:
         base.do_transaction(cb)
     except dnf.exceptions.Error as e:
@@ -563,6 +606,8 @@ def driver(spec) -> None:
             f.write("\n")
         sys.exit(1)
     finally:
+        if previous_personality is not None:
+            _personality(previous_personality)
         base.close()
 
     # After doing the transaction, ensure that all the package history entries
