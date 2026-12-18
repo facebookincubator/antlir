@@ -4,6 +4,7 @@
 # LICENSE file in the root directory of this source tree.
 
 load("//antlir/antlir2/bzl:platform.bzl", "arch_to_platform", "rule_with_default_target_platform")
+load("//antlir/antlir2/bzl/dnf:reflink.bzl", "rpm2extents", "rpm2extents_attr")
 load("//antlir/antlir2/package_managers/dnf/rules:repo.bzl", "add_solv_files", "dnf_safe_id")
 load("//antlir/antlir2/package_managers/snapshot:download.bzl", "download")
 load(
@@ -135,6 +136,19 @@ def _repo_impl(ctx: AnalysisContext) -> list[Provider]:
         download_run_info = ctx.attrs._download_bin[RunInfo],
     )
     member_subtargets = {nevra: [DefaultInfo(out)] for nevra, out in member_outputs.items()}
+
+    # When this configuration installs with the reflink plugin, the
+    # member artifact itself is the transcoded RPM. The repo rule
+    # builds it once per RPM, the way `fb_rpm` did, so layers sharing
+    # a package share the action.
+    if ctx.attrs._rpm2extents:
+        transcoded = {}
+        for nevra, rpm in member_outputs.items():
+            out = ctx.actions.declare_output("extents/" + nevra.replace(":", "_"))
+            rpm2extents(ctx = ctx, appliance = ctx.attrs._rpm2extents, rpm = rpm, extents = out, identifier = nevra)
+            transcoded[nevra] = out
+        member_outputs = transcoded
+        member_subtargets = {nevra: [DefaultInfo(out)] for nevra, out in member_outputs.items()}
 
     # GPG keys are references to targets already in the repo, not
     # snapshotted blobs: carry only their labels, via the generic
@@ -274,6 +288,7 @@ _repo = rule(
                 default = "//antlir/antlir2/package_managers/snapshot:metadata",
             ),
         ),
+        "_rpm2extents": rpm2extents_attr,
     },
 )
 

@@ -6,7 +6,7 @@ load("//antlir/antlir2/features/rpm/tests:defs.bzl", "expected_t", "test_rpms")
 oncall("antlir")
 
 test_rpms(
-    name = "repos-in-rpm-feature",
+    name = "live-repos-in-rpm-feature",
     dnf_additional_repos = [],
     dnf_available_repos = [],
     expected = expected_t(
@@ -20,13 +20,15 @@ test_rpms(
                 "basesystem",
                 "rpm",
             ],
-            yum_repos = ["fbcode//antlir/antlir2/package_managers/yum:centos-stream/10/BaseOS"],
+            yum_repos = [
+                "fbcode//antlir/antlir2/package_managers/yum:centos-stream/10/BaseOS",
+            ],
         ),
     ],
 )
 
 test_rpms(
-    name = "repos-in-layer",
+    name = "live-repos-in-layer",
     dnf_additional_repos = [],
     dnf_available_repos = [
         "fbcode//antlir/antlir2/package_managers/yum:centos-stream/10/BaseOS",

@@ -76,9 +76,8 @@ def _build_final_repos_impl(
     """
     Build the final repos directory containing repodata + RPMs.
     Handles both old RepoInfo (materialized from buck artifacts) and new
-    YumRepoInfo (downloaded with the standard snapshot download helper).
-    For new repos, RPMs are used as-downloaded without rpm2extents
-    transcoding (reflink optimization not yet supported for new snapshots).
+    YumRepoInfo (provided by the repo rule, which transcodes members
+    with rpm2extents when this configuration supports reflink).
     """
     tx_content = tx.read_json()
     tree = {}
@@ -140,13 +139,10 @@ def _build_final_repos_impl(
                 artifact = best_rpm_artifact(rpm_info = rpm_i, reflink_flavor = reflink_flavor)
                 tree[paths.join(repo_i.id, package_href(nevra, rpm_i.pkgid))] = artifact
 
-    # Download RPMs for new repos. rpm2extents transcoding is skipped for
-    # new-style snapshots, raw RPMs install correctly, just without the
-    # reflink speedup. The resolver attached each package's href and
-    # checksums (from the repodata it resolved against) to the
-    # transaction, so the blob download is a plain `download` against
-    # the repo's baseurl - this is what lets live or externally
-    # snapshotted repos, which have no index.json, work at all.
+    # Snapshotted repos provide each member through the repo rule,
+    # transcoded once per RPM when this configuration supports reflink.
+    # Live repos have no members, so they still download from the href
+    # and checksums the resolver attached to the transaction.
     for install in tx_content["install"]:
         if install["repo"] == None:
             continue
@@ -162,19 +158,26 @@ def _build_final_repos_impl(
                     repo_id,
                 )
             )
-        checksums = install.get("checksums") or {}
-        size = install.get("size")
-        tree[paths.join(repo_id, href)] = download(
-            actions = actions,
-            url = repo_data["baseurl"] + href,
-            out_name = href,
-            checksums = checksums,
-            # `read_json` may surface large sizes as floats; coerce back
-            # (exact for any realistic blob size, as in
-            # download_packages_subtargets).
-            size_bytes = int(size) if size != None else None,
-            allow_nondeterministic_downloads = not checksums,
-        )
+        package = install["package"]
+        nevra = "{}_{}:{}-{}_{}".format(package["name"], package["epoch"], package["version"], package["release"], package["arch"])
+        repo_i = repo_data["repo_info"]
+        if nevra in repo_i.members:
+            rpm = repo_i.members[nevra]
+        else:
+            checksums = install.get("checksums") or {}
+            size = install.get("size")
+            rpm = download(
+                actions = actions,
+                url = repo_data["baseurl"] + href,
+                out_name = paths.join(repo_id, href),
+                checksums = checksums,
+                # `read_json` may surface large sizes as floats; coerce
+                # back (exact for any realistic blob size, as in
+                # download_packages_subtargets).
+                size_bytes = int(size) if size != None else None,
+                allow_nondeterministic_downloads = not checksums,
+            )
+        tree[paths.join(repo_id, href)] = rpm
 
     actions.copied_dir(dir, tree)
     return []
