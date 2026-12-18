@@ -12,7 +12,7 @@ jobs:
   buck:
     runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
       - uses: facebook/install-dotslash@latest
@@ -21,7 +21,7 @@ jobs:
         run: echo "date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
       - name: Restore apt package downloads
         id: apt-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/apt-archives/*.deb
           key: apt-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml') }}-${{ steps.apt-cache-date.outputs.date }}
@@ -37,7 +37,7 @@ jobs:
             install -y btrfs-progs clang libcap-dev libclang-dev pkg-config uidmap
       - name: Save apt package downloads
         if: steps.apt-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/apt-archives/*.deb
           key: ${{ steps.apt-cache.outputs.cache-primary-key }}
