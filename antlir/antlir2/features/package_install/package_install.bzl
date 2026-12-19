@@ -14,9 +14,9 @@ def package_install(*, subjects: list[str]):
     Elements in `subjects` are package names like `"bash"` or `"systemd"`.
     """
     return select({
-        "//antlir/antlir2/os/package_manager:package_manager[apt]": apt_install(packages = subjects),
-        "//antlir/antlir2/os/package_manager:package_manager[dnf5]": rpms_install(subjects = subjects),
-        "//antlir/antlir2/os/package_manager:package_manager[dnf]": rpms_install(subjects = subjects),
+        "antlir//antlir/antlir2/os/package_manager:package_manager[apt]": apt_install(packages = subjects),
+        "antlir//antlir/antlir2/os/package_manager:package_manager[dnf5]": rpms_install(subjects = subjects),
+        "antlir//antlir/antlir2/os/package_manager:package_manager[dnf]": rpms_install(subjects = subjects),
         "DEFAULT": select_fail("cannot install packages without a package manager"),
     })
 
@@ -29,8 +29,8 @@ def package_remove(*, subjects: list[str]):
     this feature will fail.
     """
     return select({
-        "//antlir/antlir2/os/package_manager:package_manager[apt]": apt_remove(packages = subjects),
-        "//antlir/antlir2/os/package_manager:package_manager[dnf5]": rpms_remove(rpms = subjects),
-        "//antlir/antlir2/os/package_manager:package_manager[dnf]": rpms_remove(rpms = subjects),
+        "antlir//antlir/antlir2/os/package_manager:package_manager[apt]": apt_remove(packages = subjects),
+        "antlir//antlir/antlir2/os/package_manager:package_manager[dnf5]": rpms_remove(rpms = subjects),
+        "antlir//antlir/antlir2/os/package_manager:package_manager[dnf]": rpms_remove(rpms = subjects),
         "DEFAULT": select_fail("cannot remove packages without a package manager"),
     })

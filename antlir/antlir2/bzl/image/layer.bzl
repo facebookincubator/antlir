@@ -854,7 +854,7 @@ def layer(
         target_compatible_with = selects.apply(
             selects.join(
                 tcw = target_compatible_with,
-                oses = select({"//antlir/antlir2/os:" + os: ["//antlir/antlir2/os:" + os] for os in compatible_with_os}),
+                oses = select({"antlir//antlir/antlir2/os:" + os: ["antlir//antlir/antlir2/os:" + os] for os in compatible_with_os}),
             ),
             lambda sels: sels.tcw,
         )

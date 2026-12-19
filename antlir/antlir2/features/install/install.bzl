@@ -157,7 +157,7 @@ def install(
         "_debuginfo_splitter": "antlir//antlir/antlir2/tools:debuginfo-splitter",
         "_objcopy": internal_external(
             fb = "fbsource//third-party/llvm-project:llvm-objcopy",
-            oss = "toolchains//:objcopy",
+            oss = "antlir//antlir/antlir2/tools:objcopy",
         ),
     }
     is_macos = select({

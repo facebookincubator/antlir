@@ -22,7 +22,7 @@ _rpm_manifest = rule(
     impl = _rpm_manifest_impl,
     attrs = {
         "layer": attrs.dep(providers = [LayerInfo]),
-        "_rpm_manifest": attrs.default_only(attrs.exec_dep(default = "//antlir/antlir2/package_managers/rpm:rpm-manifest")),
+        "_rpm_manifest": attrs.default_only(attrs.exec_dep(default = "antlir//antlir/antlir2/package_managers/rpm:rpm-manifest")),
     },
 )
 

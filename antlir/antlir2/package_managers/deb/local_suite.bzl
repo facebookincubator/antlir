@@ -69,7 +69,7 @@ _local_suite = rule(
         "_index": attrs.default_only(
             attrs.exec_dep(
                 providers = [RunInfo],
-                default = "//antlir/antlir2/package_managers/deb:local-suite-index",
+                default = "antlir//antlir/antlir2/package_managers/deb:local-suite-index",
             )
         ),
     },

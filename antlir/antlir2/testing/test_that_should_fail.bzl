@@ -55,7 +55,7 @@ _test_that_should_fail = rule(
         "stderr_re": attrs.option(attrs.string(doc = "regex to match on test output"), default = None),
         "stdout_re": attrs.option(attrs.string(doc = "regex to match on test output"), default = None),
         "test": attrs.dep(providers = [ExternalRunnerTestInfo]),
-        "test_that_should_fail": attrs.default_only(attrs.exec_dep(default = "//antlir/antlir2/testing/test_that_should_fail:test-that-should-fail")),
+        "test_that_should_fail": attrs.default_only(attrs.exec_dep(default = "antlir//antlir/antlir2/testing/test_that_should_fail:test-that-should-fail")),
     },
     doc = "Run another test that is supposed to fail and ensure it fails for the reason expected",
 )

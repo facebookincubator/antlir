@@ -172,7 +172,7 @@ buck_genrule(
     cmd = "printf antlir-payload > $TMP/payload && $(exe {}) --add-section antlir_payload=$TMP/payload $(location :true-rs) $OUT".format(
         internal_external(
             fb = "fbsource//third-party/llvm-project:llvm-objcopy",
-            oss = "toolchains//:objcopy",
+            oss = "antlir//antlir/antlir2/tools:objcopy",
         ),
     ),
     executable = True,

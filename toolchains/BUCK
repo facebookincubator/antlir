@@ -139,13 +139,6 @@ remote_test_execution_toolchain(
     visibility = ["PUBLIC"],
 )
 
-# TODO: get this from the cxx toolchain
-sh_binary(
-    name = "objcopy",
-    main = "objcopy",
-    visibility = ["PUBLIC"],
-)
-
 noop_test_toolchain(
     name = "test",
     visibility = ["PUBLIC"],

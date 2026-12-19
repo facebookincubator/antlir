@@ -5,3 +5,11 @@ python_bootstrap_binary(
     main = "debuginfo-splitter.py",
     visibility = ["PUBLIC"],
 )
+
+# The host's objcopy, which the debuginfo splitter runs on binaries a
+# project built with its own compilers.
+sh_binary(
+    name = "objcopy",
+    main = "objcopy",
+    visibility = ["PUBLIC"],
+)

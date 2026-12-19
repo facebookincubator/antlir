@@ -149,8 +149,8 @@ _attrs = (
         "sendstream_upgrader": attrs.default_only(
             attrs.exec_dep(
                 default = internal_external(
-                    fb = "//antlir/btrfs_send_stream_upgrade/facebook:sendstream-upgrade",
-                    oss = "//antlir/btrfs_send_stream_upgrade:btrfs_send_stream_upgrade",
+                    fb = "antlir//antlir/btrfs_send_stream_upgrade/facebook:sendstream-upgrade",
+                    oss = "antlir//antlir/btrfs_send_stream_upgrade:btrfs_send_stream_upgrade",
                 )
             )
         ),

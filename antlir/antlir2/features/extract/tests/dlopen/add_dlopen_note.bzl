@@ -10,7 +10,7 @@ with different priorities and features.
 
 This uses the same objcopy target that antlir uses for debuginfo splitting:
   fbcode//third-party/binutils:objcopy  (fb)
-  toolchains//:objcopy                  (oss)
+  antlir//antlir/antlir2/tools:objcopy                  (oss)
 """
 
 load("//antlir/buck2/bzl:ensure_single_output.bzl", "ensure_single_output")
@@ -69,7 +69,7 @@ add_dlopen_note = rule(
         "objcopy": attrs.exec_dep(
             default = internal_external(
                 fb = "fbsource//third-party/binutils:objcopy",
-                oss = "toolchains//:objcopy",
+                oss = "antlir//antlir/antlir2/tools:objcopy",
             ),
         ),
         "out": attrs.string(default = "dlopen_binary"),

@@ -366,13 +366,13 @@ _suite = rule(
         "_download_bin": attrs.default_only(
             attrs.exec_dep(
                 providers = [RunInfo],
-                default = "//antlir/antlir2/package_managers/snapshot:download",
+                default = "antlir//antlir/antlir2/package_managers/snapshot:download",
             ),
         ),
         "_metadata_bin": attrs.default_only(
             attrs.exec_dep(
                 providers = [RunInfo],
-                default = "//antlir/antlir2/package_managers/snapshot:metadata",
+                default = "antlir//antlir/antlir2/package_managers/snapshot:metadata",
             ),
         ),
     },

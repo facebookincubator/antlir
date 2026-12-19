@@ -255,7 +255,7 @@ _image_test = rule(
         ),
         "ephemeral": attrs.enum(["tmpfs", "btrfs"], default = "tmpfs"),
         "hostname": attrs.option(attrs.string(), default = None),
-        "image_test": attrs.default_only(attrs.exec_dep(default = "//antlir/antlir2/testing/image_test:image-test")),
+        "image_test": attrs.default_only(attrs.exec_dep(default = "antlir//antlir/antlir2/testing/image_test:image-test")),
         "labels": attrs.list(attrs.string(), default = []),
         "layer": attrs.dep(providers = [LayerInfo]),
         "mount_platform": attrs.bool(

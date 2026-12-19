@@ -4,6 +4,7 @@
 # LICENSE file in the root directory of this source tree.
 
 load("//antlir/antlir2/bzl:build_phase.bzl", "BuildPhase")
+load("//antlir/antlir2/bzl:config.bzl", "antlir2_config")
 load(
     "//antlir/antlir2/features:feature_info.bzl",
     "FeatureAnalysis",
@@ -15,23 +16,23 @@ load("//antlir/bzl:internal_external.bzl", "internal_external")
 load("//antlir/bzl:structs.bzl", "structs")
 load(":plan.bzl", "apt_planner")
 
-# Outside fbsource the toolchains cell picks the suites, as it picks the
-# compilers: antlir's own are live mirrors, and a repo with pinned snapshots
-# points these at them.
-TRIXIE_SUITE = internal_external(
+# Antlir's own suites are live mirrors. A project with pinned
+# snapshots points these at them in its `.buckconfig` (see
+# antlir2_config), rather than restating them in its toolchains cell.
+TRIXIE_SUITE = antlir2_config("apt_suite_debian_trixie", internal_external(
     fb = "fbcode//bot_generated/antlir/snapshot/antlir/antlir2/package_managers/deb/trixie:trixie",
-    oss = "toolchains//:apt-suite-debian-trixie",
-)
+    oss = "antlir//antlir/antlir2/package_managers/deb:trixie",
+))
 
-NOBLE_SUITE = internal_external(
+NOBLE_SUITE = antlir2_config("apt_suite_ubuntu_noble", internal_external(
     fb = "fbcode//bot_generated/antlir/snapshot/antlir/antlir2/package_managers/deb/noble:noble",
-    oss = "toolchains//:apt-suite-ubuntu-noble",
-)
+    oss = "antlir//antlir/antlir2/package_managers/deb:noble",
+))
 
-STONKING_SUITE = internal_external(
+STONKING_SUITE = antlir2_config("apt_suite_ubuntu_stonking", internal_external(
     fb = "fbcode//bot_generated/antlir/snapshot/antlir/antlir2/package_managers/deb/stonking:stonking",
-    oss = "toolchains//:apt-suite-ubuntu-stonking",
-)
+    oss = "antlir//antlir/antlir2/package_managers/deb:stonking",
+))
 
 # The suite matching the configured OS
 DEFAULT_SUITE = select({

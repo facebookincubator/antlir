@@ -51,7 +51,7 @@ _os_version_rule = rule(
 def os_version(name: str, family: str, package_manager: str):
     constraint_value(
         name = name + ".constraint",
-        constraint_setting = "//antlir/antlir2/os:os",
+        constraint_setting = "antlir//antlir/antlir2/os:os",
         visibility = [":" + name],
     )
     config_setting(

@@ -119,7 +119,7 @@ _rpm = rule(
     attrs = {
         "arch": attrs.string(),
         "epoch": attrs.int(),
-        "makechunk": attrs.default_only(attrs.exec_dep(default = "//antlir/antlir2/package_managers/dnf/rules:makechunk")),
+        "makechunk": attrs.default_only(attrs.exec_dep(default = "antlir//antlir/antlir2/package_managers/dnf/rules:makechunk")),
         "reflink_flavors": attrs.dict(attrs.string(), attrs.exec_dep(), default = REFLINK_FLAVORS),
         "release": attrs.string(),
         "rpm": attrs.option(attrs.source(), default = None),

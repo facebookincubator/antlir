@@ -81,7 +81,7 @@ def feature_impl(
         lib_visibility
         or visibility
         or [
-            "//antlir/antlir2/...",
+            "antlir//antlir/antlir2/...",
             "//metalos/os/facebook/classic/flavor/...",
             "//tupperware/cm/antlir2/...",
         ]
@@ -102,9 +102,9 @@ def feature_impl(
                 + [
                     "serde",
                     "tracing",
-                    "//antlir/antlir2/antlir2_compile:antlir2_compile",
-                    "//antlir/antlir2/antlir2_depgraph_if:antlir2_depgraph_if",
-                    "//antlir/antlir2/antlir2_features:antlir2_features",
+                    "antlir//antlir/antlir2/antlir2_compile:antlir2_compile",
+                    "antlir//antlir/antlir2/antlir2_depgraph_if:antlir2_depgraph_if",
+                    "antlir//antlir/antlir2/antlir2_features:antlir2_features",
                 ]
             ),
         ),
@@ -117,7 +117,7 @@ def feature_impl(
         crate = name,
         crate_root = "src/plugin_entrypoint.rs",
         mapped_srcs = {
-            "//antlir/antlir2/features:plugin_entrypoint.rs": "src/plugin_entrypoint.rs",
+            "antlir//antlir/antlir2/features:plugin_entrypoint.rs": "src/plugin_entrypoint.rs",
         },
         named_deps = {
             "impl": ":{}.lib".format(name),

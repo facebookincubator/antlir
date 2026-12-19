@@ -123,13 +123,13 @@ _local_repo = rule(
         "_createrepo": attrs.default_only(
             attrs.exec_dep(
                 providers = [RunInfo],
-                default = "//antlir/antlir2/package_managers/yum:createrepo",
+                default = "antlir//antlir/antlir2/package_managers/yum:createrepo",
             )
         ),
         "_metadata_bin": attrs.default_only(
             attrs.exec_dep(
                 providers = [RunInfo],
-                default = "//antlir/antlir2/package_managers/snapshot:metadata",
+                default = "antlir//antlir/antlir2/package_managers/snapshot:metadata",
             )
         ),
         "_reflink_flavor": rpm_reflink_flavor_attr,
