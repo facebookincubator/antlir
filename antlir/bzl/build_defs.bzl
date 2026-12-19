@@ -9,6 +9,7 @@ load("@prelude//utils:selects.bzl", "selects")
 # FB-internal contributors will be less likely to accidentally break
 # open-source by starting to use un-shimmed features.
 load(":build_defs_impl.bzl", "shim")
+load(":installed.bzl", "antlir2_libexec")
 load(":internal_external.bzl", "is_facebook")
 
 def _third_party_libraries(names, platform = None):
@@ -37,6 +38,37 @@ def _ensure_dep_is_public(dep: str):
         return dep
     else:
         fail("internal-only dependency '{}' must be moved to fb_deps (and its usage must be conditional on #[cfg(facebook)])".format(dep))
+
+def _not_in_the_cell(ctx: AnalysisContext) -> list[Provider]:
+    fail(
+        "{} isn't part of the installed antlir cell, which carries the bzl ".format(ctx.label) +
+        "files an image build needs and no compiled code. The binaries " +
+        "antlir2 runs are in libexec; anything else has to come from a " +
+        "full antlir checkout.",
+    )
+
+_not_in_the_cell_rule = rule(impl = _not_in_the_cell, attrs = {})
+
+def _stubbed(kwargs) -> bool:
+    """Whether this compiled target is outside the installed cell.
+
+    The cell a package ships has no Rust or C++ in it, but the BUCK
+    files it does carry still name their sources, and buck2 checks
+    those when a package loads. Defining a stub that only fails if
+    something actually depends on it lets the rest of the package --
+    a constraint, a Python helper -- work as usual.
+
+    A project's own targets aren't touched, because this only applies
+    inside the antlir cell.
+    """
+    if not antlir2_libexec() or native.repository_name() != "@antlir":
+        return False
+    stub = {"name": kwargs["name"]}
+    for key in ("compatible_with", "target_compatible_with", "visibility"):
+        if kwargs.get(key) != None:
+            stub[key] = kwargs[key]
+    _not_in_the_cell_rule(**stub)
+    return True
 
 def _rust_common(rule, **kwargs):
     rustc_flags = kwargs.pop("rustc_flags", [])
@@ -71,14 +103,20 @@ def _rust_common(rule, **kwargs):
     rule(deps = deps, named_deps = named_deps, **kwargs)
 
 def rust_python_extension(**kwargs):
+    if _stubbed(kwargs):
+        return
     _rust_common(shim.rust_python_extension, **kwargs)
 
 def rust_library(**kwargs):
+    if _stubbed(kwargs):
+        return
     kwargs, test_kwargs = _split_rust_kwargs(kwargs)
     _rust_common(shim.rust_library, **kwargs)
     _rust_implicit_test(kwargs, test_kwargs)
 
 def rust_binary(**kwargs):
+    if _stubbed(kwargs):
+        return
     kwargs.setdefault("link_style", "static")
 
     # Use malloc here so that we can avoid issues with jemalloc's use of background threads
@@ -89,9 +127,13 @@ def rust_binary(**kwargs):
     _rust_implicit_test(kwargs, test_kwargs)
 
 def rust_unittest(**kwargs):
+    if _stubbed(kwargs):
+        return
     _rust_common(shim.rust_unittest, **kwargs)
 
 def rust_bindgen_library(**kwargs):
+    if _stubbed(kwargs):
+        return
     _rust_common(shim.rust_bindgen_library, **kwargs)
 
 def _rust_implicit_test(kwargs, test_kwargs):
@@ -132,9 +174,18 @@ def _normalize_rust_dep(dep):
         return dep
     return shim.third_party.library(dep, platform = "rust")
 
-cpp_binary = shim.cpp_binary
-cpp_library = shim.cpp_library
-cpp_unittest = shim.cpp_unittest
+def cpp_binary(**kwargs):
+    if not _stubbed(kwargs):
+        shim.cpp_binary(**kwargs)
+
+def cpp_library(**kwargs):
+    if not _stubbed(kwargs):
+        shim.cpp_library(**kwargs)
+
+def cpp_unittest(**kwargs):
+    if not _stubbed(kwargs):
+        shim.cpp_unittest(**kwargs)
+
 cxx_genrule = shim.cxx_genrule
 python_binary = shim.python_binary
 python_library = shim.python_library

@@ -4,35 +4,11 @@
 # LICENSE file in the root directory of this source tree.
 
 load("//antlir/bzl:build_defs.bzl", "rust_binary")
-load("//antlir/bzl:internal_external.bzl", "is_facebook")
+load("//antlir/bzl:installed.bzl", _antlir2_libexec = "antlir2_libexec", _antlir2_version = "antlir2_version")
 
-def antlir2_libexec() -> str:
-    """Where a prebuilt antlir2 is installed, or "" to build from source.
-
-    A project that uses antlir as an external cell points this at the
-    installed toolchain in its own `.buckconfig`:
-
-        [antlir2]
-            libexec = /usr/libexec/antlir
-            version = 0.1.0
-
-    Everything antlir2 executes while building an image -- the
-    `antlir2` binary, its feature plugins, the packager, the dnf and
-    apt planners, the snapshot downloaders -- then comes from that
-    directory, and the image build doesn't compile any Rust at all.
-    The version only has to change when the installed binaries do: it
-    is part of the copy action, so buck2 doesn't keep serving layers
-    built by an older antlir2 from its cache.
-
-    Inside fbsource the msdk archive in `toolchain/defs.bzl` is the
-    prebuilt path, so this stays unset there whatever the config says.
-    """
-    if is_facebook:
-        return ""
-    return read_root_config("antlir2", "libexec", "")
-
-def antlir2_version() -> str:
-    return read_root_config("antlir2", "version", "")
+# Re-exported, because this is where callers already look for them.
+antlir2_libexec = _antlir2_libexec
+antlir2_version = _antlir2_version
 
 # Copy an installed binary, plus the resources its `.resources.json`
 # names, into buck-out. Copying rather than pointing actions at the
@@ -44,7 +20,7 @@ src="$1"
 out="$2"
 version="$3"
 if [ ! -x "$src" ]; then
-    echo "antlir2: $src is not installed; is [antlir2] libexec pointing at a complete antlir2 package?" >&2
+    echo "antlir2: $src is not installed; is the antlir external cell pointing at a complete antlir2 package?" >&2
     exit 1
 fi
 mkdir -p "$out"
@@ -98,8 +74,8 @@ prebuilt_binary = rule(
 def antlir2_binary(*, name: str, libexec_name: str | None = None, **kwargs):
     """A Rust binary antlir2 runs during an image build.
 
-    This is a plain `rust_binary` in this repo. When a project sets
-    `[antlir2] libexec`, the same target instead resolves to the
+    This is a plain `rust_binary` in this repo. When a project uses
+    an installed antlir, the same target instead resolves to the
     installed binary, so no rule that depends on it has to know which
     world it's in. `libexec_name` names the file in the package when
     the target name isn't unique enough for a flat directory, the way
@@ -130,7 +106,7 @@ src="$1"
 out="$2"
 version="$3"
 if [ ! -f "$src" ]; then
-    echo "antlir2: $src is not installed; is [antlir2] libexec pointing at a complete antlir2 package?" >&2
+    echo "antlir2: $src is not installed; is the antlir external cell pointing at a complete antlir2 package?" >&2
     exit 1
 fi
 mkdir -p "$out/lib"

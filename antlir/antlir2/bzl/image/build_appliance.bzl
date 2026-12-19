@@ -44,7 +44,7 @@ def antlir2_appliance(*, name: str, libexec_name: str, src: str, **kwargs):
     """An appliance that ships in the installed antlir2 package.
 
     In this repo `src` is what builds or downloads the rootfs, the way
-    it always was. A project that sets [antlir2] libexec gets the plain
+    it always was. A project using an installed antlir gets the plain
     directory the package installed instead, by its absolute path, so
     there's nothing to download, unpack or copy before an image can
     build. The package also installs a versioned symlink to each

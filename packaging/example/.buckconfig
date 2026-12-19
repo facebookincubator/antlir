@@ -1,8 +1,9 @@
-# Antlir comes from the installed package: its bzl files are an
-# external cell over file://, so buck2 reads exactly the revision the
-# installed binaries were built from, and [antlir2] libexec below is
-# where those binaries live. Nothing here fetches antlir from the
-# network, and building an image doesn't compile any of it.
+# Antlir comes from the installed package, and the external cell below
+# is the only place this project says so. Buck2 reads exactly the
+# revision the installed binaries were built from, and antlir's bzl
+# finds those binaries and appliances in the libexec beside that
+# repository. Nothing here fetches antlir from the network, and
+# building an image doesn't compile any of it.
 
 [cells]
     root = .
@@ -47,10 +48,9 @@
     execution_platforms = antlir//platforms:host
 
 [antlir2]
-    libexec = @ANTLIR_LIBEXEC@
-    version = @ANTLIR_VERSION@
-    # Uncomment to use your own flavors, appliances or snapshots
-    # instead of antlir's. See antlir/antlir2/bzl/config.bzl in the
+    # Nothing is required here. Uncomment to use your own flavors,
+    # appliances or snapshots instead of antlir's; see
+    # antlir/antlir2/bzl/config.bzl in the
     # antlir cell for the names.
     # centos10_flavor = root//flavor/centos10:centos10
     # centos10_build_appliance = root//flavor/centos10:build-appliance

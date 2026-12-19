@@ -9,13 +9,13 @@ Buck2 compiles the `antlir2` binary, all of its feature plugins and
 every helper the image rules execute. It also builds the packager
 appliances, which does mean building images here -- that's the whole
 point, because a project that installs the package then doesn't have
-to. This script stages all of it next to a git repository of the exact
-source they came from:
+to. This script stages all of it next to a git repository holding
+only the bzl cell a project builds images with:
 
     usr/libexec/antlir/          antlir2, its plugins, its helpers
     usr/libexec/antlir/appliances/
                                  bootstrap and packager rootfs directories
-    usr/share/antlir/repo.git    the bzl tree, as a bare git repo
+    usr/share/antlir/repo.git    the bzl cell, as a bare git repo
     usr/share/antlir/buck2-shims-meta.git
     usr/share/antlir/example/    a project that builds images with it
 
@@ -50,7 +50,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 # Every compiled binary an image build executes, and the name it gets
 # in libexec. These are the targets `antlir2_binary` rewrites when a
-# project sets [antlir2] libexec, so the two lists have to agree; the
+# project uses an installed antlir, so the two lists have to agree; the
 # package check at the end of this script reads the BUCK files back and
 # refuses to ship a package that's missing one.
 #
@@ -64,6 +64,7 @@ BINARIES = {
     "antlir//antlir/antlir2/antlir2_packager:antlir2-packager": "antlir2-packager",
     "antlir//antlir/antlir2/antlir2_packager/make_oci_layer:make-oci-layer": "make-oci-layer",
     "antlir//antlir/antlir2/antlir2_receive:antlir2-receive": "antlir2-receive",
+    "antlir//antlir/antlir2/appliance_vm:runner": "appliance-vm-runner",
     "antlir//antlir/antlir2/container_subtarget:run": "container-run",
     "antlir//antlir/antlir2/features/apt:plan": "apt-plan",
     "antlir//antlir/antlir2/features/extract:extract-analyze": "extract-analyze",
@@ -213,7 +214,9 @@ def check_appliance_list() -> None:
         )
 
 
-def stage_appliances(buck2: list[str], libexec: Path, version: str) -> None:
+def stage_appliances(
+    buck2: list[str], libexec: Path, version: str, commit: str
+) -> None:
     outputs = buck_build(buck2, list(APPLIANCES))
     appliances = libexec / "appliances"
     appliances.mkdir(parents=True, exist_ok=True)
@@ -222,9 +225,13 @@ def stage_appliances(buck2: list[str], libexec: Path, version: str) -> None:
         # symlinks that mean something and copying them as separate
         # files would change both the size and the contents.
         run(["cp", "-a", str(outputs[target]), str(appliances / name)])
-        # The bzl names this symlink rather than the directory, so an
-        # upgrade in place changes the actions that mount the appliance.
-        (appliances / f"{name}-{version}").symlink_to(name)
+        # The bzl names one of these symlinks rather than the directory,
+        # so an upgrade in place changes the actions that mount the
+        # appliance. Normally it's the commit, which a project already
+        # names as its external cell; the version covers a project that
+        # overrides [antlir2] libexec and says nothing else.
+        for suffix in {version, commit}:
+            (appliances / f"{name}-{suffix}").symlink_to(name)
 
 
 def stage_toolchain(buck2: list[str], libexec: Path, strip: bool) -> None:
@@ -248,30 +255,146 @@ def stage_toolchain(buck2: list[str], libexec: Path, strip: bool) -> None:
     (libexec / "plugins" / "lib").mkdir(parents=True, exist_ok=True)
 
 
-def source_files() -> list[Path]:
-    """The working tree, tracked or not, minus what git ignores."""
-    out = subprocess.run(
-        ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
-        cwd=ROOT,
-        check=True,
-        stdout=subprocess.PIPE,
-        text=True,
-    ).stdout
-    return [ROOT / name for name in out.split("\0") if name and (ROOT / name).is_file()]
+# The packages an image build can reach. This is a seed list rather
+# than an inventory: cell_files follows load() from here, so a bzl file
+# that moves or a helper that appears doesn't silently fall out of the
+# package, while Rust sources, tests, docs and the rest of the antlir
+# repository never get in.
+CELL_PACKAGES = [
+    "antlir/antlir2/antlir2",
+    "antlir/antlir2/antlir2_depgraph_if",
+    "antlir/antlir2/antlir2_packager",
+    "antlir/antlir2/antlir2_receive",
+    "antlir/antlir2/appliance_vm",
+    "antlir/antlir2/build_appliance",
+    "antlir/antlir2/bzl",
+    "antlir/antlir2/cfg",
+    "antlir/antlir2/container_subtarget",
+    "antlir/antlir2/features",
+    "antlir/antlir2/flavor",
+    "antlir/antlir2/genrule_in_image",
+    "antlir/antlir2/hoist",
+    "antlir/antlir2/image_command_alias",
+    "antlir/antlir2/os",
+    "antlir/antlir2/package_managers",
+    "antlir/antlir2/toolchain",
+    "antlir/antlir2/tools",
+    "antlir/btrfs_send_stream_upgrade",
+    "flavor",
+    "platforms",
+    "third-party/python",
+]
+
+_CELL_EXCLUDED = {
+    "tests",
+    "test_images",
+    "testdata",
+    "test_only_features",
+    "test_align",
+    "demo",
+    "docs",
+    "facebook",
+    "src",
+}
+
+
+def _cell_candidate(path: Path) -> bool:
+    relative = path.relative_to(ROOT)
+    if _CELL_EXCLUDED & set(relative.parts):
+        return False
+    # Compiled code is in libexec. Shipping its source would invite a
+    # project to build antlir again, which is the thing this package
+    # exists to stop.
+    if path.name in {"github_bootstrap.py", "build-prebuilt-archive.sh", ".gitignore"}:
+        return False
+    return path.suffix not in {".rs", ".c", ".h", ".md", ".toml", ".bxl"}
+
+
+def _loaded_files(path: Path) -> list[Path]:
+    loaded = []
+    for line in path.read_text().splitlines():
+        match = re.match(r'\s*load\("([^"]+)"', line)
+        if not match:
+            continue
+        label = match.group(1)
+        if label.startswith(":"):
+            loaded.append(path.parent / label[1:])
+        elif label.startswith(("//", "@antlir//")):
+            package, _, name = (
+                label.removeprefix("@antlir").removeprefix("//").partition(":")
+            )
+            loaded.append(ROOT / package / name)
+    return [f for f in loaded if f.is_file()]
+
+
+def cell_files() -> list[Path]:
+    """The bzl cell a project builds images with, and nothing else.
+
+    This isn't the antlir repository. It's the BUCK and PACKAGE files
+    for the packages an image build can reach, every bzl file those
+    load, and the Python helpers and data files that sit beside them.
+    There are no tests, no docs and no Rust, because the binaries are
+    already in libexec and a cell that could rebuild them would defeat
+    the point of installing them.
+
+    Loads are followed rather than listed, since antlir/bzl and friends
+    are an implementation detail of the rules above them. PACKAGE files
+    come along for every directory that ends up in the cell, or the
+    default operating system a package set would quietly change.
+    """
+    files = {ROOT / name for name in (".buckconfig", ".buckroot", "LICENSE")}
+    for package in CELL_PACKAGES:
+        for path in (ROOT / package).rglob("*"):
+            if path.is_file() and _cell_candidate(path):
+                files.add(path)
+    queue = [f for f in files if f.name in ("BUCK", "PACKAGE") or f.suffix == ".bzl"]
+    while queue:
+        path = queue.pop()
+        for loaded in _loaded_files(path):
+            # A load is proof something needs the file, even when it
+            # lives in a package the cell otherwise leaves out -- the
+            # feature rules load the test-only features, for instance.
+            if loaded not in files and loaded.suffix == ".bzl":
+                files.add(loaded)
+                queue.append(loaded)
+        if path.suffix != ".bzl":
+            continue
+        # Rules also name their default dependencies as labels in bzl,
+        # the rootless configuration and the uid maps among them, so
+        # those packages have to come along with the rules that mention
+        # them. Labels in BUCK files don't get this treatment: most of
+        # them are Rust dependencies of binaries that are already built.
+        for package in re.findall(r'"(?:antlir)?//([^":{}]+):', path.read_text()):
+            if package == "third-party/rust" or "facebook" in package.split("/"):
+                continue
+            buck = ROOT / package / "BUCK"
+            if not buck.is_file() or buck in files:
+                continue
+            for candidate in buck.parent.iterdir():
+                if candidate.is_file() and _cell_candidate(candidate):
+                    files.add(candidate)
+                    queue.append(candidate)
+    for path in list(files):
+        for parent in path.parents:
+            if parent == ROOT:
+                break
+            if (parent / "PACKAGE").is_file():
+                files.add(parent / "PACKAGE")
+    return sorted(files)
 
 
 def stage_repo(share: Path, version: str) -> str:
-    """A bare git repo of this source, and the commit it holds.
+    """A bare git repo holding the bzl cell, and the commit it holds.
 
     Buck2's external cells understand git and nothing else local, so
-    the bzl tree ships as a repository rather than a plain directory.
-    The commit is made with a fixed identity and date, which makes it
-    a function of the tree alone: rebuilding the same source gives a
+    the cell ships as a repository rather than a plain directory. The
+    commit is made with a fixed identity and date, which makes it a
+    function of the tree alone: rebuilding the same source gives a
     consumer the same commit_hash, and changing a bzl file changes it.
     """
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp) / "antlir"
-        for src in source_files():
+        for src in cell_files():
             dst = work / src.relative_to(ROOT)
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dst)
@@ -344,8 +467,6 @@ def stage_example(
         "@ANTLIR_COMMIT@": commits["antlir"],
         "@SHIMS_REPO@": str(prefix / "share/antlir/buck2-shims-meta.git"),
         "@SHIMS_COMMIT@": commits["shims"],
-        "@ANTLIR_LIBEXEC@": str(prefix / "libexec/antlir"),
-        "@ANTLIR_VERSION@": version,
     }
     for path in example.rglob("*"):
         if path.is_file():
@@ -369,8 +490,10 @@ def stage(
     libexec = installed / "libexec" / "antlir"
     share = installed / "share" / "antlir"
     stage_toolchain(buck2, libexec, strip)
-    stage_appliances(buck2, libexec, version)
+    # The repository comes before the appliances, because each appliance
+    # is symlinked under the commit a project will name as its cell.
     commits = {"antlir": stage_repo(share, version), "shims": stage_shims(share)}
+    stage_appliances(buck2, libexec, version, commits["antlir"])
     stage_example(share, prefix, commits, version)
     return commits
 
@@ -606,7 +729,10 @@ def main() -> None:
                     old = prefix / sub
                     if old.exists():
                         for path in old.rglob("*"):
-                            path.chmod(0o755 if path.is_dir() else 0o644)
+                            # Rootfs symlinks point at absolute paths in
+                            # the image, not at anything here.
+                            if not path.is_symlink():
+                                path.chmod(0o755 if path.is_dir() else 0o644)
                         shutil.rmtree(old)
                     old.parent.mkdir(parents=True, exist_ok=True)
                     run(["cp", "-a", str(staged / sub), str(old)])

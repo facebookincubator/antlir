@@ -201,7 +201,7 @@ antlir2_prebuilt_toolchain = rule(
 def antlir2_toolchains():
     """Define the `antlir2` toolchain alias and the toolchain behind it.
 
-    Outside fbsource, a project that sets [antlir2] libexec gets the
+    Outside fbsource, a project using an installed antlir gets the
     installed binaries here without this file changing shape at all:
     the binary and plugin targets themselves resolve to libexec (see
     libexec.bzl), because every feature pulls its plugin target into a

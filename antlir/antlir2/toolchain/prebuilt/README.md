@@ -20,6 +20,7 @@ matching `msdk.download` in `//antlir/antlir2/facebook/msdk` provides
 the same layout from CDN and the prebuilt root can point at it.
 
 Outside fbsource the prebuilt toolchain is an installed package
-instead of an archive, and it doesn't need a modifier: a project sets
-`[antlir2] libexec` and the binary and plugin targets resolve there.
+instead of an archive, and it doesn't need a modifier: a project names the
+package as its antlir external cell and the binary and plugin targets
+resolve to the libexec beside it.
 See `packaging/README.md` at the root of the repo.

@@ -23,7 +23,7 @@ installs:
 |---|---|
 | `/usr/libexec/antlir/` | antlir2, its plugins in `plugins/`, its helpers |
 | `/usr/libexec/antlir/appliances/` | bootstrap and packager rootfs directories |
-| `/usr/share/antlir/repo.git` | this source tree, as a bare git repo |
+| `/usr/share/antlir/repo.git` | the bzl cell, as a bare git repo |
 | `/usr/share/antlir/buck2-shims-meta.git` | the pinned buck2 shims |
 | `/usr/share/antlir/example/` | a project that builds images with it |
 | `/usr/share/antlir/antlir.buckconfig` | the same settings, on their own |
@@ -32,8 +32,16 @@ For a machine that isn't taking a package yet, `--format stage
 --prefix ~/.local` installs the same tree under a prefix you can
 write to.
 
-The bzl tree ships as a git repository rather than a directory
-because buck2's external cells understand git and nothing else local.
+That repository isn't the antlir repository. It holds about 300 files:
+the BUCK and PACKAGE files for the packages an image build can reach,
+every bzl file those load, and the Python helpers and data beside
+them. There are no tests, no docs and no Rust, because the binaries
+are already in libexec and a cell that could rebuild them would
+defeat the point of installing them. Image tests aren't in there
+either, for now.
+
+The cell ships as a git repository rather than a directory because
+buck2's external cells understand git and nothing else local.
 The script makes that commit with a fixed identity and date, so it's
 a function of the tree alone. Rebuilding the same source gives a
 consumer the same `commit_hash`, while changing a bzl file changes
@@ -49,13 +57,17 @@ does the whole job:
 [external_cell_antlir]
     git_origin = file:///usr/share/antlir/repo.git
     commit_hash = <the revision the binaries were built from>
-
-[antlir2]
-    libexec = /usr/libexec/antlir
-    version = 0.1.0
 ```
 
-Setting `libexec` is what rewrites the binary and plugin targets
+That's the only place a project names the package. Buck2 lets antlir's
+bzl read those external cell settings back, and the package layout is
+fixed, so the binaries are always in the libexec beside that
+repository and the commit is always what changes when they do. A
+layout that isn't the package's can still override `[antlir2] libexec`
+and `version`, while a cell fetched from GitHub has no installed
+binaries next to it and simply builds from source.
+
+Finding libexec is what rewrites the binary and plugin targets
 themselves, in `antlir/antlir2/toolchain/libexec.bzl` and
 `antlir/antlir2/features/defs.bzl`. That has to happen at the target
 rather than only in the toolchain, because every feature pulls its
@@ -69,8 +81,8 @@ image depends on about 80 configured targets and asks the project's
 Appliances are plain rootfs directories under libexec, and antlir2
 bind-mounts them by their absolute path. They don't belong in
 buck-out at all, so there's nothing to download, unpack or copy
-before an image can build. Each one also has a versioned symlink,
-which is what the bzl names, because otherwise upgrading the package
+before an image can build. Each one also has a symlink named for the
+repository commit, which is what the bzl names, because otherwise upgrading the package
 in place wouldn't change any action.
 
 There are two bootstrap appliances rather than one per operating
@@ -114,4 +126,4 @@ test and needs the resource providers a `rust_binary` carries.
 
 Inside fbsource none of this applies. The msdk archive in
 `antlir/antlir2/toolchain/defs.bzl` is the prebuilt path there, and
-`libexec` stays ignored whatever a config says.
+an installed libexec stays ignored whatever a config says.

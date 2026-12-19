@@ -140,6 +140,18 @@ jobs:
             exit 1
           fi
           ls /usr/libexec/antlir/appliances
+          # The cell is its own thing, not the antlir repository.
+          git -C /usr/share/antlir/repo.git ls-tree -r --name-only HEAD > cell.txt
+          wc -l cell.txt
+          if grep -qE '\.rs$|/tests/|/docs/' cell.txt; then
+            echo "the bzl cell carries source it shouldn't:" >&2
+            grep -E '\.rs$|/tests/|/docs/' cell.txt >&2
+            exit 1
+          fi
+          if grep -qE '^\s*(libexec|version) =' .buckconfig; then
+            echo "the example shouldn't need to name libexec" >&2
+            exit 1
+          fi
           ./buck2 build //images:hello.tar --show-output
           tar_path=$(./buck2 build //images:hello.tar --show-json-output \
             | python3 -c 'import json,sys; print(list(json.load(sys.stdin).values())[0])')
