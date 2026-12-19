@@ -10,17 +10,23 @@ load("//antlir/antlir2/bzl/feature:defs.bzl", "feature")
 load("//antlir/antlir2/bzl/image:defs.bzl", "image")
 load("//antlir/antlir2/bzl/image:depgraph.bzl", "analyze_features")
 load("//antlir/antlir2/features:defs.bzl", "FeaturePluginInfo", "FeaturePluginPluginKind")
+load("//antlir/antlir2/toolchain:defs.bzl", "Antlir2ToolchainInfo")
 load("//antlir/bzl:build_defs.bzl", "buck_sh_test")
 
 def _bad_impl(ctx: AnalysisContext) -> list[Provider]:
     features = ctx.attrs.features[FeatureInfo]
+    toolchain = ctx.attrs._antlir2_toolchain[Antlir2ToolchainInfo]
+    plugins = dict(toolchain.feature_plugins)
+    plugins.update({str(plugin.label.raw_target()): plugin[FeaturePluginInfo] for plugin in ctx.plugins[FeaturePluginPluginKind]})
 
     analyzed_features = analyze_features(
         ctx = ctx,
+        analyze_feature = toolchain.analyze_feature,
+        bundled = toolchain.bundled,
         features = features.features,
         identifier = "depgraph_test",
         phase = BuildPhase("compile"),
-        plugins = {str(plugin.label.raw_target()): plugin[FeaturePluginInfo] for plugin in ctx.plugins[FeaturePluginPluginKind]},
+        plugins = plugins,
     )
 
     cmd = cmd_args(
@@ -47,7 +53,7 @@ _bad_depgraph_test_runner = rule(
             default = None,
         ),
         "test_depgraph": attrs.default_only(attrs.dep(default = "//antlir/antlir2/antlir2_depgraph/tests/test_depgraph:test-depgraph")),
-        "_analyze_feature": attrs.default_only(attrs.exec_dep(default = "//antlir/antlir2/antlir2_depgraph_if:analyze")),
+        "_antlir2_toolchain": attrs.default_only(attrs.toolchain_dep(default = "antlir//antlir/antlir2/toolchain:antlir2", providers = [Antlir2ToolchainInfo])),
     },
     uses_plugins = [FeaturePluginPluginKind],
 )
@@ -94,11 +100,15 @@ def good_depgraph(name, **kwargs):
 
 def _deterministic_depgraph_impl(ctx: AnalysisContext) -> list[Provider]:
     features_info = ctx.attrs.features[FeatureInfo]
-    plugins = {str(plugin.label.raw_target()): plugin[FeaturePluginInfo] for plugin in ctx.plugins[FeaturePluginPluginKind]}
+    toolchain = ctx.attrs._antlir2_toolchain[Antlir2ToolchainInfo]
+    plugins = dict(toolchain.feature_plugins)
+    plugins.update({str(plugin.label.raw_target()): plugin[FeaturePluginInfo] for plugin in ctx.plugins[FeaturePluginPluginKind]})
 
     # Analyze features once - these are the shared inputs to both depgraph runs
     analyzed_features = analyze_features(
         ctx = ctx,
+        analyze_feature = toolchain.analyze_feature,
+        bundled = toolchain.bundled,
         plugins = plugins,
         features = features_info.features,
         identifier = "depgraph_determinism",
@@ -119,7 +129,7 @@ def _deterministic_depgraph_impl(ctx: AnalysisContext) -> list[Provider]:
 
         ctx.actions.run(
             cmd_args(
-                ctx.attrs.antlir2[RunInfo],
+                toolchain.antlir2,
                 "depgraph",
                 cmd_args(analyzed_features_json, format = "--features={}"),
                 cmd_args(db_output.as_output(), format = "--db-out={}"),
@@ -172,12 +182,11 @@ echo "PASS: depgraph outputs are bitwise identical"
 _deterministic_depgraph_test_runner = rule(
     impl = _deterministic_depgraph_impl,
     attrs = {
-        "antlir2": attrs.default_only(attrs.exec_dep(default = "antlir//antlir/antlir2/antlir2:antlir2")),
         "features": attrs.dep(
             providers = [FeatureInfo],
             pulls_plugins = [FeaturePluginPluginKind],
         ),
-        "_analyze_feature": attrs.default_only(attrs.exec_dep(default = "//antlir/antlir2/antlir2_depgraph_if:analyze")),
+        "_antlir2_toolchain": attrs.default_only(attrs.toolchain_dep(default = "antlir//antlir/antlir2/toolchain:antlir2", providers = [Antlir2ToolchainInfo])),
     },
     uses_plugins = [FeaturePluginPluginKind],
 )

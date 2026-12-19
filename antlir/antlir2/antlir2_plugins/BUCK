@@ -1,0 +1,59 @@
+load("//antlir/bzl:build_defs.bzl", "rust_library")
+load("//antlir/bzl:internal_external.bzl", "internal_external")
+
+oncall("antlir")
+
+rust_library(
+    name = "antlir2_plugins",
+    srcs = glob(["src/**/*.rs"]),
+    features = internal_external(
+        fb = ["facebook_plugins"],
+        oss = [],
+    ),
+    visibility = ["PUBLIC"],
+    deps = [
+        "serde",
+        "serde_json",
+        "//antlir/antlir2/antlir2_compile:antlir2_compile",
+        "//antlir/antlir2/antlir2_depgraph_if:antlir2_depgraph_if",
+        "//antlir/antlir2/antlir2_features:antlir2_features",
+        "//antlir/antlir2/features/apt:apt.lib",
+        "//antlir/antlir2/features/clone:clone.lib",
+        "//antlir/antlir2/features/dot_meta:dot_meta.lib",
+        "//antlir/antlir2/features/ensure_dir_exists:ensure_dir_exists.lib",
+        "//antlir/antlir2/features/extract:extract.lib",
+        "//antlir/antlir2/features/genrule:genrule.lib",
+        "//antlir/antlir2/features/group:group.lib",
+        "//antlir/antlir2/features/hardlink:hardlink.lib",
+        "//antlir/antlir2/features/install:install.lib",
+        "//antlir/antlir2/features/mount:mount.lib",
+        "//antlir/antlir2/features/oci/oci_cmd:oci_cmd.lib",
+        "//antlir/antlir2/features/oci/oci_env:oci_env.lib",
+        "//antlir/antlir2/features/oci/oci_exposed_port:oci_exposed_port.lib",
+        "//antlir/antlir2/features/oci/oci_label:oci_label.lib",
+        "//antlir/antlir2/features/oci/oci_stop_signal:oci_stop_signal.lib",
+        "//antlir/antlir2/features/oci/oci_user:oci_user.lib",
+        "//antlir/antlir2/features/oci/oci_volume:oci_volume.lib",
+        "//antlir/antlir2/features/oci/oci_working_dir:oci_working_dir.lib",
+        "//antlir/antlir2/features/remove:remove.lib",
+        "//antlir/antlir2/features/requires:requires.lib",
+        "//antlir/antlir2/features/rpm:rpm.lib",
+        "//antlir/antlir2/features/symlink:symlink.lib",
+        "//antlir/antlir2/features/tarball:tarball.lib",
+        "//antlir/antlir2/features/user:user.lib",
+        "//antlir/antlir2/features/usermod:usermod.lib",
+    ]
+    + internal_external(
+        fb = [
+            "//antlir/antlir2/features/facebook/chef_solo:bootstrap.lib",
+            "//antlir/antlir2/features/facebook/chef_solo:chef_solo.lib",
+            "//antlir/antlir2/features/facebook/chef_solo:package_manager.lib",
+            "//antlir/antlir2/features/facebook/chef_solo/json_recipes:json_recipes.lib",
+            "//antlir/antlir2/features/facebook/container:buck_only_feature.lib",
+            "//antlir/antlir2/features/facebook/fbpkg_builder:fbpkg_builder.lib",
+            "//antlir/antlir2/features/facebook/fbpkg_install:fbpkg_install.lib",
+            "//antlir/antlir2/features/facebook/fetch_fbpkg_mount:fetch_fbpkg_mount.lib",
+        ],
+        oss = [],
+    ),
+)

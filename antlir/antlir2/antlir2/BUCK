@@ -5,6 +5,10 @@ oncall("antlir")
 rust_binary(
     name = "antlir2",
     srcs = glob(["src/**/*.rs"]),
+    features = select({
+        "DEFAULT": [],
+        "antlir//antlir/antlir2/cfg:feature_plugins[bundled]": ["bundled_plugins"],
+    }),
     visibility = ["PUBLIC"],
     deps = [
         "anyhow",
@@ -30,5 +34,8 @@ rust_binary(
         "//antlir/antlir2/cad_stack/cad_stack_fs:cad_stack_fs",
         "//antlir/buck2/buck_label:buck_label",
         "//antlir/util/cli/json_arg:json_arg",
-    ],
+    ] + select({
+        "DEFAULT": [],
+        "antlir//antlir/antlir2/cfg:feature_plugins[bundled]": ["//antlir/antlir2/antlir2_plugins:antlir2_plugins"],
+    }),
 )
