@@ -7,6 +7,7 @@ load("//antlir/antlir2/bzl:platform.bzl", "arch_select")
 load("//antlir/antlir2/bzl:types.bzl", "BuildApplianceInfo")
 load("//antlir/antlir2/bzl/image:cfg.bzl", "attrs_selected_by_cfg")
 load("//antlir/antlir2/features:defs.bzl", "FeaturePluginInfo", "FeaturePluginPluginKind")
+load("//antlir/antlir2/toolchain:defs.bzl", "Antlir2ToolchainInfo")
 load(":cfg.bzl", "layer_attrs")
 
 # Attrs that are required by all packages
@@ -22,9 +23,8 @@ common_attrs = {
 
 # Base attrs that are not expected for users to pass (without build_appliance)
 default_attrs_base = {
-    "_analyze_feature": attrs.exec_dep(default = "antlir//antlir/antlir2/antlir2_depgraph_if:analyze"),
-    "_antlir2": attrs.exec_dep(default = "antlir//antlir/antlir2/antlir2:antlir2"),
     "_antlir2_packager": attrs.default_only(attrs.exec_dep(default = "antlir//antlir/antlir2/antlir2_packager:antlir2-packager")),
+    "_antlir2_toolchain": attrs.toolchain_dep(default = "antlir//antlir/antlir2/toolchain:antlir2", providers = [Antlir2ToolchainInfo]),
     "_dot_meta_feature": attrs.dep(default = "antlir//antlir/antlir2/bzl/package:dot-meta", pulls_plugins = [FeaturePluginPluginKind]),
     "_run_container": attrs.exec_dep(default = "antlir//antlir/antlir2/container_subtarget:run"),
     "_target_arch": attrs.default_only(

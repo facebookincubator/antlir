@@ -15,6 +15,7 @@ load("//antlir/antlir2/bzl:types.bzl", "LayerContents", "LayerInfo")
 load("//antlir/antlir2/bzl/feature:defs.bzl", "feature")
 load("//antlir/antlir2/bzl/image:cfg.bzl", "cfg_attrs", "layer_cfg")
 load("//antlir/antlir2/bzl/image:defs.bzl", "image")
+load("//antlir/antlir2/toolchain:defs.bzl", "Antlir2ToolchainInfo")
 load("//antlir/bzl:build_defs.bzl", "add_test_framework_label", "buck_sh_test", "cpp_unittest", "python_unittest", "rust_unittest")
 load("//antlir/bzl:oss_shim.bzl", "tpx_labels") # @oss-enable
 
@@ -44,7 +45,7 @@ def _materialize(ctx: AnalysisContext, name: str, contents: LayerContents, rootl
     ctx.actions.run(
         cmd_args(
             cmd_args("sudo") if not rootless else cmd_args(),
-            ctx.attrs._antlir2[RunInfo],
+            ctx.attrs._antlir2_toolchain[Antlir2ToolchainInfo].antlir2,
             "cad-stack",
             "materialize",
             cmd_args("--rootless") if rootless else cmd_args(),
@@ -263,7 +264,7 @@ _image_test = rule(
         ),
         "run_as_user": attrs.string(default = "root"),
         "test": attrs.dep(providers = [ExternalRunnerTestInfo]),
-        "_antlir2": attrs.exec_dep(default = "antlir//antlir/antlir2/antlir2:antlir2"),
+        "_antlir2_toolchain": attrs.toolchain_dep(default = "antlir//antlir/antlir2/toolchain:antlir2", providers = [Antlir2ToolchainInfo]),
         "_rootless": rootless_cfg.is_rootless_attr,
         "_static_list_embeds_test_command": attrs.bool(default = False),
         "_static_list_wrapper": attrs.option(attrs.exec_dep(), default = None),
