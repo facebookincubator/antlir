@@ -67,7 +67,9 @@ jobs:
           ./buck2 bxl //ci:test_target_graph.bxl:test_target_graph -- --eval_only true
       - name: Set up working volume
         run: |
-          truncate -s 8G "$RUNNER_TEMP/antlir2-out.btrfs"
+          # Each OS builds its real appliance from its repos now, on top of
+          # the images the tests themselves make.
+          truncate -s 16G "$RUNNER_TEMP/antlir2-out.btrfs"
           sudo mkfs.btrfs -f "$RUNNER_TEMP/antlir2-out.btrfs"
           mkdir -p antlir2-out
           sudo mount -o loop,user_subvol_rm_allowed "$RUNNER_TEMP/antlir2-out.btrfs" antlir2-out
