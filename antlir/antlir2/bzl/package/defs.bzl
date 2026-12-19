@@ -20,7 +20,8 @@ load(":macro.bzl", "package_macro")
 load(":qcow2.bzl", "qcow2")
 load(":rpm.bzl", "rpm")
 load(":sendstream.bzl", "sendstream_v2")
-load(":stamp_buildinfo.bzl", "stamp_buildinfo_rule")
+load("//antlir/antlir2/toolchain:defs.bzl", "antlir2_anon_attrs")
+load(":stamp_buildinfo.bzl", "stamp_buildinfo_anon_rule")
 load(":unprivileged_dir.bzl", "unprivileged_dir")
 
 def _generic_impl_with_layer(
@@ -94,7 +95,7 @@ def _generic_impl(
 ):
     if ctx.attrs.dot_meta:
         return ctx.actions.anon_target(
-            stamp_buildinfo_rule,
+            stamp_buildinfo_anon_rule,
             {
                 "layer": ctx.attrs.layer,
                 "name": str(ctx.label.raw_target()),
@@ -186,7 +187,9 @@ def _new_package_rule(
             artifact_promise_mappings = {
                 "package": lambda x: ensure_single_output(x),
             },
-            **kwargs,
+            # The compressed and xar packages build their uncompressed
+            # package anonymously, passing the toolchain they resolved.
+            **(kwargs | {"attrs": antlir2_anon_attrs(kwargs["attrs"])}),
         ),
     )
 

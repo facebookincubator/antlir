@@ -26,6 +26,18 @@ Antlir2ToolchainInfo = provider(
     },
 )
 
+def antlir2_anon_attrs(rule_attrs: dict[str, Attr], name: str = "_antlir2_toolchain") -> dict[str, Attr]:
+    """Return `rule_attrs` with the antlir2 toolchain usable from an anon target.
+
+    Anonymous targets can't have `toolchain_dep`s, because they have no
+    configuration of their own to resolve one in. The named rule that
+    creates the anonymous target keeps the `toolchain_dep` -- which is
+    what makes the toolchain selects see the target platform -- and it
+    passes the dependency it resolved forward, so the anonymous rule
+    only needs a plain dep on that already-configured target.
+    """
+    return rule_attrs | {name: attrs.dep(providers = [Antlir2ToolchainInfo])}
+
 def _impl(ctx: AnalysisContext) -> list[Provider]:
     if ctx.attrs.bundled:
         # Bundled toolchains analyze features with the `antlir2` binary

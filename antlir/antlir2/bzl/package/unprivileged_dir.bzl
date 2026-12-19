@@ -11,7 +11,8 @@ load("//antlir/buck2/bzl:ensure_single_output.bzl", "ensure_single_output")
 load(":attrs.bzl", "common_attrs", "default_attrs_base")
 load(":cfg.bzl", "package_cfg")
 load(":macro.bzl", "package_macro")
-load(":stamp_buildinfo.bzl", "stamp_buildinfo_rule")
+load("//antlir/antlir2/toolchain:defs.bzl", "antlir2_anon_attrs")
+load(":stamp_buildinfo.bzl", "stamp_buildinfo_anon_rule")
 
 def _unprivileged_dir_impl_with_layer(layer: [Dependency, ProviderCollection], *, ctx: AnalysisContext) -> list[Provider]:
     output_name = ctx.attrs.out or ctx.label.name
@@ -60,7 +61,7 @@ def _unprivileged_dir_impl_with_layer(layer: [Dependency, ProviderCollection], *
 def _unprivileged_dir_impl(ctx: AnalysisContext):
     if ctx.attrs.dot_meta:
         return ctx.actions.anon_target(
-            stamp_buildinfo_rule,
+            stamp_buildinfo_anon_rule,
             {
                 "layer": ctx.attrs.layer,
                 "name": str(ctx.label.raw_target()),
@@ -103,7 +104,7 @@ unprivileged_dir_anon = anon_rule(
         "base64_encoded_path_mapping": lambda x: ensure_single_output(x[DefaultInfo].sub_targets["base64_encoded_path_mapping"]),
         "package": lambda x: ensure_single_output(x),
     },
-    attrs = default_attrs_base | common_attrs | _unprivileged_dir_attrs | attrs_selected_by_cfg,
+    attrs = antlir2_anon_attrs(default_attrs_base | common_attrs | _unprivileged_dir_attrs | attrs_selected_by_cfg),
 )
 
 unprivileged_dir = package_macro(_unprivileged_dir)

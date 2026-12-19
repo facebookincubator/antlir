@@ -9,7 +9,7 @@ load("//antlir/antlir2/bzl:platform.bzl", "rule_with_default_target_platform")
 load("//antlir/antlir2/bzl:selects.bzl", "selects")
 load("//antlir/antlir2/bzl:types.bzl", "LayerInfo")
 load("//antlir/antlir2/bzl/image:cfg.bzl", "attrs_selected_by_cfg", "cfg_attrs", "layer_cfg")
-load("//antlir/antlir2/bzl/image:layer.bzl", "layer_rule")
+load("//antlir/antlir2/bzl/image:layer.bzl", "layer_anon_rule")
 load("//antlir/antlir2/bzl/image:mounts.bzl", "all_mounts", "genrule_mount_args")
 load("//antlir/antlir2/features:defs.bzl", "FeaturePluginPluginKind")
 load("//antlir/antlir2/os:package.bzl", "get_default_os_for_package")
@@ -89,7 +89,7 @@ def _impl(ctx: AnalysisContext) -> list[Provider] | Promise:
         return _with_anon_layer(ctx.attrs.layer)
     else:
         return ctx.actions.anon_target(
-            layer_rule,
+            layer_anon_rule,
             {
                 "antlir2": ctx.attrs._layer_toolchain,
                 "name": "genrule_layer//{}:{}".format(ctx.label.package, ctx.label.name),

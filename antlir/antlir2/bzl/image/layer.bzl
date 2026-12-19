@@ -25,7 +25,7 @@ load(
 load("//antlir/antlir2/os:package.bzl", "get_default_os_for_package")
 # @oss-disable[end= ]: load("//antlir/antlir2/os/facebook:package.bzl", "get_default_rou_for_package")
 load("//antlir/antlir2/package_managers/yum:repo.bzl", "YumRepoInfo", "YumRepoSetInfo")
-load("//antlir/antlir2/toolchain:defs.bzl", "Antlir2ToolchainInfo")
+load("//antlir/antlir2/toolchain:defs.bzl", "Antlir2ToolchainInfo", "antlir2_anon_attrs")
 load("//antlir/bzl:build_defs.bzl", "config", "get_visibility")
 load("//antlir/bzl:constants.bzl", "REPO_CFG")
 load("//antlir/bzl:internal_external.bzl", "is_facebook")
@@ -733,6 +733,16 @@ _layer_attrs.update(
 layer_rule = rule(
     impl = _impl,
     attrs = _layer_attrs,
+    cfg = layer_cfg,
+    uses_plugins = [FeaturePluginPluginKind],
+)
+
+# The same layer, for rules that instantiate one anonymously (stamping
+# build info into a package, prepping a genrule's layer). See
+# antlir2_anon_attrs for why this can't just be `layer_rule`.
+layer_anon_rule = rule(
+    impl = _impl,
+    attrs = antlir2_anon_attrs(_layer_attrs, name = "antlir2"),
     cfg = layer_cfg,
     uses_plugins = [FeaturePluginPluginKind],
 )

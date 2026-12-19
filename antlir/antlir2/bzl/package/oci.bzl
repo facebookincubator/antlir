@@ -4,6 +4,7 @@
 # LICENSE file in the root directory of this source tree.
 
 load("//antlir/antlir2/bzl:types.bzl", "LayerContents", "LayerInfo")
+load("//antlir/antlir2/toolchain:defs.bzl", "antlir2_anon_attrs")
 load(":attrs.bzl", "common_attrs", "default_attrs")
 load(":cfg.bzl", "layer_attrs", "package_cfg")
 load(":macro.bzl", "package_macro")
@@ -320,6 +321,14 @@ oci_attrs = {
 oci_rule = rule(
     impl = _impl,
     attrs = oci_attrs | layer_attrs | default_attrs | common_attrs,
+    cfg = package_cfg,
+)
+
+# docker_archive builds the OCI layout anonymously. See
+# antlir2_anon_attrs.
+oci_anon_rule = rule(
+    impl = _impl,
+    attrs = antlir2_anon_attrs(oci_attrs | layer_attrs | default_attrs | common_attrs),
     cfg = package_cfg,
 )
 

@@ -8,7 +8,7 @@ load("//antlir/buck2/bzl:ensure_single_output.bzl", "ensure_single_output")
 load(":attrs.bzl", "common_attrs", "default_attrs")
 load(":cfg.bzl", "layer_attrs", "package_cfg")
 load(":macro.bzl", "package_macro")
-load(":oci.bzl", "oci_attrs", "oci_rule")
+load(":oci.bzl", "oci_anon_rule", "oci_attrs")
 
 def _impl(ctx: AnalysisContext) -> Promise:
     build_appliance = ctx.attrs.build_appliance or ctx.attrs.layer[LayerInfo].build_appliance
@@ -47,7 +47,7 @@ def _impl(ctx: AnalysisContext) -> Promise:
     all_attrs = {k: getattr(ctx.attrs, k) for k in list(oci_attrs) + list(layer_attrs) + list(common_attrs) + list(default_attrs) + ["_rootless"]}
 
     return ctx.actions.anon_target(
-        oci_rule,
+        oci_anon_rule,
         {"name": str(ctx.attrs.layer.label.raw_target())} | all_attrs,
     ).promise.map(with_anon)
 
