@@ -6,7 +6,7 @@
 load("//antlir/antlir2/bzl:platform.bzl", "rule_with_default_target_platform")
 load("//antlir/antlir2/bzl:types.bzl", "FlavorDnfInfo", "FlavorInfo")
 # @oss-disable[end= ]: load("//antlir/antlir2/bzl/flavor/facebook:rou.bzl", fb_extract_rou = "extract_rou")
-load("//antlir/antlir2/package_managers/dnf/rules:repo.bzl", "RepoSetInfo")
+load("//antlir/antlir2/package_managers/yum:repo.bzl", "YumRepoSetInfo")
 
 _flavor_attrs = {
     "default_dnf_excluded_rpms": attrs.list(
@@ -14,15 +14,14 @@ _flavor_attrs = {
         default = [],
     ),
     "default_dnf_extra_repo_set": attrs.option(
-        attrs.dep(providers = [RepoSetInfo]),
+        attrs.dep(providers = [YumRepoSetInfo]),
         default = None,
     ),
-    "default_dnf_repo_set": attrs.dep(providers = [RepoSetInfo]),
+    "default_dnf_repo_set": attrs.dep(providers = [YumRepoSetInfo]),
     "default_dnf_versionlock": attrs.option(
         attrs.source(),
         default = None,
     ),
-    "rpm_reflink_flavor": attrs.option(attrs.string(), default = None),
 }
 
 def _impl(ctx: AnalysisContext) -> list[Provider]:
@@ -33,7 +32,6 @@ def _impl(ctx: AnalysisContext) -> list[Provider]:
                 default_extra_repo_set = ctx.attrs.default_dnf_extra_repo_set,
                 default_repo_set = ctx.attrs.default_dnf_repo_set,
                 default_versionlock = ctx.attrs.default_dnf_versionlock,
-                reflink_flavor = ctx.attrs.rpm_reflink_flavor,
             ),
             label = ctx.label,
         ),
@@ -42,7 +40,7 @@ def _impl(ctx: AnalysisContext) -> list[Provider]:
                 "default_versionlock": [DefaultInfo(ctx.attrs.default_dnf_versionlock)],
             }
         ),
-    # @oss-disable[end= ]: ] + fb_extract_rou(ctx.attrs.default_dnf_repo_set[RepoSetInfo])
+    # @oss-disable[end= ]: ] + fb_extract_rou(ctx.attrs.default_dnf_repo_set[YumRepoSetInfo])
     ] # @oss-enable
 
 _flavor = rule(
