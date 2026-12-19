@@ -7,8 +7,15 @@ package as a `file://` external cell, and it runs the binaries the
 package installed in libexec.
 
 ```bash
+./setup.py            # or ./setup.py ~/.local
+buck2 test //tests:
 buck2 build //images:hello.tar --show-output
 ```
+
+`setup.py` reads the commit out of `/usr/lib/antlir`, or out of
+`~/.local/lib/antlir` for a low-privilege install, so nobody keeps a
+hash in sync by hand. The copy the package installs under
+`/usr/share/antlir/example` is already set up for `/usr`.
 
 The build needs a Btrfs working volume, which antlir2 creates as
 `antlir2-out/` in this directory, plus subordinate uid and gid ranges

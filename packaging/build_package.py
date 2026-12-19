@@ -15,8 +15,8 @@ only the bzl cell a project builds images with:
     usr/libexec/antlir/          antlir2, its plugins, its helpers
     usr/libexec/antlir/appliances/
                                  bootstrap and packager rootfs directories
-    usr/share/antlir/repo.git    the bzl cell, as a bare git repo
-    usr/share/antlir/buck2-shims-meta.git
+    usr/lib/antlir/              the bzl cell, as a git working tree
+    usr/lib/buck2-shims-meta.git the pinned buck2 shims
     usr/share/antlir/example/    a project that builds images with it
 
 A project then reads antlir's bzl files as a `file://` external cell
@@ -383,11 +383,12 @@ def cell_files() -> list[Path]:
     return sorted(files)
 
 
-def stage_repo(share: Path, version: str) -> str:
-    """A bare git repo holding the bzl cell, and the commit it holds.
+def stage_repo(lib: Path, version: str) -> str:
+    """The bzl cell at lib/antlir, and the commit it holds.
 
     Buck2's external cells understand git and nothing else local, so
-    the cell ships as a repository rather than a plain directory. The
+    the cell is a git working tree: buck2 clones it by commit, and a
+    person can still read the bzl files where the package put them. The
     commit is made with a fixed identity and date, which makes it a
     function of the tree alone: rebuilding the same source gives a
     consumer the same commit_hash, and changing a bzl file changes it.
@@ -422,16 +423,13 @@ def stage_repo(share: Path, version: str) -> str:
             text=True,
             env=env,
         ).stdout.strip()
-        share.mkdir(parents=True, exist_ok=True)
-        run(
-            ["git", "clone", "--quiet", "--bare", str(work), str(share / "repo.git")],
-            env=env,
-        )
-        shutil.rmtree(share / "repo.git" / "hooks", ignore_errors=True)
+        lib.mkdir(parents=True, exist_ok=True)
+        shutil.rmtree(work / ".git" / "hooks", ignore_errors=True)
+        run(["cp", "-a", str(work), str(lib / "antlir")])
         return commit
 
 
-def stage_shims(share: Path) -> str:
+def stage_shims(lib: Path) -> str:
     """The pinned buck2 shims, so a consumer needs no network for code."""
     config = (ROOT / ".buckconfig").read_text()
     origin = re.search(r"git_origin = (\S+)", config).group(1)
@@ -443,14 +441,17 @@ def stage_shims(share: Path) -> str:
             "--quiet",
             "--bare",
             origin,
-            str(share / "buck2-shims-meta.git"),
+            str(lib / "buck2-shims-meta.git"),
         ]
     )
     # A bare clone carries the branches it saw, which is where the
     # pinned commit lives, but say so out loud rather than shipping a
     # package that can't resolve its own .buckconfig.
-    run(["git", "-C", str(share / "buck2-shims-meta.git"), "cat-file", "-e", commit])
-    shutil.rmtree(share / "buck2-shims-meta.git" / "hooks", ignore_errors=True)
+    run(["git", "-C", str(lib / "buck2-shims-meta.git"), "cat-file", "-e", commit])
+    # HEAD is the pinned commit, so a consumer can read it back out of
+    # the installed package instead of being told it separately.
+    run(["git", "-C", str(lib / "buck2-shims-meta.git"), "update-ref", "HEAD", commit])
+    shutil.rmtree(lib / "buck2-shims-meta.git" / "hooks", ignore_errors=True)
     return commit
 
 
@@ -463,9 +464,9 @@ def stage_example(
     # its own in an empty directory.
     shutil.copy2(ROOT / "buck2", example / "buck2")
     replacements = {
-        "@ANTLIR_REPO@": str(prefix / "share/antlir/repo.git"),
+        "@ANTLIR_REPO@": str(prefix / "lib/antlir"),
         "@ANTLIR_COMMIT@": commits["antlir"],
-        "@SHIMS_REPO@": str(prefix / "share/antlir/buck2-shims-meta.git"),
+        "@SHIMS_REPO@": str(prefix / "lib/buck2-shims-meta.git"),
         "@SHIMS_COMMIT@": commits["shims"],
     }
     for path in example.rglob("*"):
@@ -488,11 +489,12 @@ def stage(
     """Stage the whole package under destdir, as it will be installed."""
     installed = destdir / prefix.relative_to("/")
     libexec = installed / "libexec" / "antlir"
+    lib = installed / "lib"
     share = installed / "share" / "antlir"
     stage_toolchain(buck2, libexec, strip)
     # The repository comes before the appliances, because each appliance
     # is symlinked under the commit a project will name as its cell.
-    commits = {"antlir": stage_repo(share, version), "shims": stage_shims(share)}
+    commits = {"antlir": stage_repo(lib, version), "shims": stage_shims(lib)}
     stage_appliances(buck2, libexec, version, commits["antlir"])
     stage_example(share, prefix, commits, version)
     return commits
@@ -556,6 +558,8 @@ mkdir -p %{{buildroot}}
 cp -a {destdir}/. %{{buildroot}}/
 
 %files
+/usr/lib/antlir
+/usr/lib/buck2-shims-meta.git
 /usr/libexec/antlir
 /usr/share/antlir
 """
@@ -725,7 +729,12 @@ def main() -> None:
                 # objects are read-only, and a stale plugin from an
                 # older stage shouldn't outlive the rest of it.
                 staged = destdir / prefix.relative_to("/")
-                for sub in ("libexec/antlir", "share/antlir"):
+                for sub in (
+                    "lib/antlir",
+                    "lib/buck2-shims-meta.git",
+                    "libexec/antlir",
+                    "share/antlir",
+                ):
                     old = prefix / sub
                     if old.exists():
                         for path in old.rglob("*"):

@@ -25,3 +25,8 @@ package.tar(
     name = "hello.tar",
     layer = ":hello",
 )
+
+package.cpio(
+    name = "hello.cpio",
+    layer = ":hello",
+)

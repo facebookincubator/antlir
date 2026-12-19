@@ -23,14 +23,15 @@ installs:
 |---|---|
 | `/usr/libexec/antlir/` | antlir2, its plugins in `plugins/`, its helpers |
 | `/usr/libexec/antlir/appliances/` | bootstrap and packager rootfs directories |
-| `/usr/share/antlir/repo.git` | the bzl cell, as a bare git repo |
-| `/usr/share/antlir/buck2-shims-meta.git` | the pinned buck2 shims |
+| `/usr/lib/antlir/` | the bzl cell, as a git working tree |
+| `/usr/lib/buck2-shims-meta.git` | the pinned buck2 shims |
 | `/usr/share/antlir/example/` | a project that builds images with it |
 | `/usr/share/antlir/antlir.buckconfig` | the same settings, on their own |
 
-For a machine that isn't taking a package yet, `--format stage
---prefix ~/.local` installs the same tree under a prefix you can
-write to.
+For a machine where you can't install a package, `--format stage
+--prefix ~/.local` puts the same tree under your home directory, with
+the cell at `~/.local/lib/antlir`. The derivation only cares about the
+shape of the path, so both work the same way.
 
 That repository isn't the antlir repository. It holds about 300 files:
 the BUCK and PACKAGE files for the packages an image build can reach,
@@ -55,7 +56,7 @@ does the whole job:
 
 ```ini
 [external_cell_antlir]
-    git_origin = file:///usr/share/antlir/repo.git
+    git_origin = file:///usr/lib/antlir
     commit_hash = <the revision the binaries were built from>
 ```
 

@@ -1,0 +1,24 @@
+# These tests are what CI runs after installing the deb. They build the
+# images through the installed cell and binaries, then check that what
+# came out is the operating system each image asked for.
+load("@antlir//antlir/bzl:build_defs.bzl", "buck_sh_test")
+
+buck_sh_test(
+    name = "centos-image",
+    args = [
+        "$(location //images:hello.tar)",
+        'VERSION_ID="10"',
+        "built by a prebuilt antlir2",
+    ],
+    test = "check-image.sh",
+)
+
+buck_sh_test(
+    name = "debian-image",
+    args = [
+        "$(location //debian:hello.tar)",
+        "VERSION_CODENAME=trixie",
+        "debian, from a prebuilt antlir2",
+    ],
+    test = "check-image.sh",
+)

@@ -8,10 +8,11 @@ defaults:
 permissions:
   contents: read
 
-# Build antlir2 once, on its own, and package it with the bzl files it
-# came from. The second job then installs that package into a machine
-# with no antlir checkout on it and builds a real image, which is the
-# claim the package makes.
+# Build antlir2 once, on its own, and package it with the bzl cell it
+# needs. The second job then installs the release deb, so the cell is
+# at /usr/lib/antlir exactly as it would be for a user, copies the
+# minimal consumer repository out to a temporary directory, and runs
+# its tests there. That job checks out nothing but the consumer.
 jobs:
   build:
     runs-on: ubuntu-26.04
@@ -77,6 +78,14 @@ jobs:
     needs: build
     runs-on: ubuntu-26.04
     steps:
+      # Only the minimal consumer repository and the buck2 it runs with.
+      # Antlir itself has to come from the deb, or this proves nothing.
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            packaging/example
+            buck2
+          sparse-checkout-cone-mode: false
       - uses: facebook/install-dotslash@latest
       - uses: actions/download-artifact@v7
         with:
@@ -88,6 +97,8 @@ jobs:
           sudo apt-get install -y "$RUNNER_TEMP"/antlir-package/*.deb
           /usr/libexec/antlir/antlir2 --help > /dev/null
           cat /usr/share/antlir/version
+          ls /usr/lib/antlir/antlir/antlir2/bzl/image
+          git -C /usr/lib/antlir log --oneline -1
       # The same cgroup delegation ci.yml sets up: some rpm scriptlets
       # create cgroups, and the runner's root-owned cgroup won't let
       # the build's fake root write to it.
@@ -101,8 +112,12 @@ jobs:
             /sys/fs/cgroup/antlir2/cgroup.subtree_control
       - name: Set up an image project and its working volume
         run: |
-          cp -a /usr/share/antlir/example "$RUNNER_TEMP/images"
+          cp -a packaging/example "$RUNNER_TEMP/images"
+          cp buck2 "$RUNNER_TEMP/images/buck2"
           cd "$RUNNER_TEMP/images"
+          # The cell path is the whole configuration, and setup.py reads
+          # its commit out of /usr/lib/antlir rather than being told it.
+          ./setup.py
           printf '\n[buck2]\nfile_watcher = fs_hash_crawler\n' >> .buckconfig
           truncate -s 16G "$RUNNER_TEMP/antlir2-out.btrfs"
           sudo mkfs.btrfs -f "$RUNNER_TEMP/antlir2-out.btrfs"
@@ -116,7 +131,7 @@ jobs:
             sudo usermod --add-subgids 100000-165535 "$(id -un)"
           fi
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - name: Build an image with the installed antlir2
+      - name: Test images built with the installed antlir2
         run: |
           echo $$ | sudo tee /sys/fs/cgroup/antlir2/cgroup.procs > /dev/null
           cd "$RUNNER_TEMP/images"
@@ -141,7 +156,7 @@ jobs:
           fi
           ls /usr/libexec/antlir/appliances
           # The cell is its own thing, not the antlir repository.
-          git -C /usr/share/antlir/repo.git ls-tree -r --name-only HEAD > cell.txt
+          git -C /usr/lib/antlir ls-tree -r --name-only HEAD > cell.txt
           wc -l cell.txt
           if grep -qE '\.rs$|/tests/|/docs/' cell.txt; then
             echo "the bzl cell carries source it shouldn't:" >&2
@@ -152,8 +167,5 @@ jobs:
             echo "the example shouldn't need to name libexec" >&2
             exit 1
           fi
-          ./buck2 build //images:hello.tar --show-output
-          tar_path=$(./buck2 build //images:hello.tar --show-json-output \
-            | python3 -c 'import json,sys; print(list(json.load(sys.stdin).values())[0])')
-          tar -xOf "$tar_path" ./etc/hello-antlir
-          tar -xOf "$tar_path" ./usr/lib/os-release | head -n 3
+          ./buck2 test //tests:
+          ./buck2 build //images:hello.cpio --show-output

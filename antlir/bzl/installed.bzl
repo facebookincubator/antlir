@@ -8,7 +8,8 @@ load(":internal_external.bzl", "is_facebook")
 def _external_cell_libexec() -> str:
     """The installed libexec next to the antlir external cell, if any.
 
-    The package installs the bzl tree at <prefix>/share/antlir/repo.git
+    The package installs the bzl cell at <prefix>/lib/antlir -- /usr/lib/antlir
+    from a deb or rpm, ~/.local/lib/antlir for a low-privilege install --
     and the binaries at <prefix>/libexec/antlir, so a project that has
     already told buck2 where the cell is shouldn't have to say where
     the binaries are as well. Buck2 lets bzl read the root config's
@@ -21,7 +22,7 @@ def _external_cell_libexec() -> str:
     otherwise.
     """
     origin = read_root_config("external_cell_antlir", "git_origin", "")
-    suffix = "/share/antlir/repo.git"
+    suffix = "/lib/antlir"
     if origin.startswith("file://") and origin.endswith(suffix):
         return origin.removeprefix("file://").removesuffix(suffix) + "/libexec/antlir"
     return ""
@@ -33,7 +34,7 @@ def antlir2_libexec() -> str:
     package once, as the antlir external cell:
 
         [external_cell_antlir]
-            git_origin = file:///usr/share/antlir/repo.git
+            git_origin = file:///usr/lib/antlir
             commit_hash = <the revision the binaries were built from>
 
     Everything antlir2 executes while building an image -- the
