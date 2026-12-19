@@ -11,7 +11,10 @@ rust_binary(
     link_group_map = [],
     link_style = "static",
     test_deps = ["tempfile"],
-    visibility = ["//antlir/antlir2/antlir2_isolate/isolate_unshare:"],
+    visibility = [
+        "//antlir/antlir2/antlir2_isolate/isolate_unshare:",
+        "//antlir/antlir2/facebook/msdk:",
+    ],
     deps = [
         "anyhow",
         "cap-std",
