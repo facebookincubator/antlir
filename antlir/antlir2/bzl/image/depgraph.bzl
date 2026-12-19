@@ -55,6 +55,7 @@ def analyze_features(
     *,
     ctx: AnalysisContext,
     analyze_feature: RunInfo,
+    bundled: bool,
     plugins: dict[str, FeaturePluginInfo | typing.Any],
     features: list[feature_record | typing.Any],
     identifier: str,
@@ -83,12 +84,16 @@ def analyze_features(
             has_content_based_path = False,
         )
 
-        plugin = plugins[str(feature.plugin)]
+        if bundled:
+            plugin_args = cmd_args()
+        else:
+            plugin = plugins[str(feature.plugin)]
+            plugin_args = cmd_args(plugin.plugin, format = "--plugin={}", hidden = [plugin.libs])
 
         ctx.actions.run(
             cmd_args(
                 analyze_feature,
-                cmd_args(plugin.plugin, format = "--plugin={}", hidden = [plugin.libs]),
+                plugin_args,
                 cmd_args(input, format = "--feature={}"),
                 cmd_args(out.as_output(), format = "--out={}"),
             ),
@@ -103,6 +108,7 @@ def build_depgraph(
     ctx: AnalysisContext,
     antlir2: RunInfo,
     analyze_feature: RunInfo,
+    bundled: bool,
     plugins: dict[str, FeaturePluginInfo | typing.Any],
     parent: Artifact | None,
     features: list[feature_record | typing.Any],
@@ -116,6 +122,7 @@ def build_depgraph(
     analyzed_features = analyze_features(
         ctx = ctx,
         analyze_feature = analyze_feature,
+        bundled = bundled,
         plugins = plugins,
         features = features,
         identifier = identifier,

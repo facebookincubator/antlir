@@ -434,16 +434,19 @@ def _impl_with_features(features: ProviderCollection, *, ctx: AnalysisContext) -
 
         # this could be ever-so-slightly more optimal by loading only the
         # plugins that are needed for this phase, but that's not a huge win
+        # Bundled toolchains link the implementations into the binary, so
+        # there are no plugin files to resolve or pass.
         phase_plugins = {}
-        for feat in features:
-            plugin = str(feat.plugin)
-            if plugin not in all_plugins:
-                fail(
-                    "{}: '{}' was not found in the list of plugins ({}), but it was used - this should be impossible".format(
-                        ctx.label, plugin, all_plugins.keys()
+        if not toolchain.bundled:
+            for feat in features:
+                plugin = str(feat.plugin)
+                if plugin not in all_plugins:
+                    fail(
+                        "{}: '{}' was not found in the list of plugins ({}), but it was used - this should be impossible".format(
+                            ctx.label, plugin, all_plugins.keys()
+                        )
                     )
-                )
-            phase_plugins[plugin] = all_plugins[plugin]
+                phase_plugins[plugin] = all_plugins[plugin]
 
         target_arch = ctx.attrs._selected_target_arch
 
@@ -531,6 +534,7 @@ def _impl_with_features(features: ProviderCollection, *, ctx: AnalysisContext) -
             ctx = ctx,
             antlir2 = toolchain.antlir2,
             analyze_feature = toolchain.analyze_feature,
+            bundled = toolchain.bundled,
             plugins = phase_plugins,
             features = features,
             extend_facts = extend_facts,

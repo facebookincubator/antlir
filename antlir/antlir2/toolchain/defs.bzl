@@ -27,6 +27,12 @@ Antlir2ToolchainInfo = provider(
 )
 
 def _impl(ctx: AnalysisContext) -> list[Provider]:
+    if ctx.attrs.bundled:
+        # Bundled toolchains analyze features with the `antlir2` binary
+        # itself; there are no plugin files to load.
+        analyze_feature = RunInfo(args = cmd_args(ctx.attrs.antlir2[RunInfo], "analyze-feature"))
+    else:
+        analyze_feature = ctx.attrs.analyze_feature[RunInfo]
     feature_plugins = {str(plugin.label.raw_target()): plugin[FeaturePluginInfo] for plugin in ctx.attrs.feature_plugins}
     sub_targets = {
         "analyze": [ctx.attrs.analyze_feature[DefaultInfo], ctx.attrs.analyze_feature[RunInfo]],
@@ -38,7 +44,7 @@ def _impl(ctx: AnalysisContext) -> list[Provider]:
         DefaultInfo(sub_targets = sub_targets),
         ctx.attrs.antlir2[RunInfo],
         Antlir2ToolchainInfo(
-            analyze_feature = ctx.attrs.analyze_feature[RunInfo],
+            analyze_feature = analyze_feature,
             antlir2 = ctx.attrs.antlir2[RunInfo],
             bundled = ctx.attrs.bundled,
             feature_plugins = feature_plugins,
@@ -107,9 +113,19 @@ def antlir2_toolchains():
     """Define the `antlir2` toolchain alias and its source-built toolchain."""
     antlir2_toolchain(
         name = "antlir2-source",
-        analyze_feature = "antlir//antlir/antlir2/antlir2_depgraph_if:analyze",
+        analyze_feature = select({
+            "DEFAULT": "antlir//antlir/antlir2/antlir2_depgraph_if:analyze",
+            "antlir//antlir/antlir2/cfg:feature_plugins[bundled]": "antlir//antlir/antlir2/antlir2:antlir2",
+        }),
         antlir2 = "antlir//antlir/antlir2/antlir2:antlir2",
-        feature_plugins = _OSS_PLUGINS + _FB_PLUGINS,
+        bundled = select({
+            "DEFAULT": False,
+            "antlir//antlir/antlir2/cfg:feature_plugins[bundled]": True,
+        }),
+        feature_plugins = select({
+            "DEFAULT": _OSS_PLUGINS + _FB_PLUGINS,
+            "antlir//antlir/antlir2/cfg:feature_plugins[bundled]": [],
+        }),
         visibility = ["PUBLIC"],
     )
     toolchain_alias(

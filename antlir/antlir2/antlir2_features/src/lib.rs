@@ -102,6 +102,13 @@ impl Ord for Feature {
 }
 
 impl Feature {
+    /// Label of the plugin that implements this feature. Unlike
+    /// [`Feature::plugin`], this does not require the plugin to be loaded,
+    /// so bundled dispatch can key off it without a `.so`.
+    pub fn plugin_label(&self) -> &Label {
+        &self.plugin
+    }
+
     pub fn plugin(&self) -> Result<&'static plugin::Plugin> {
         plugin::REGISTRY
             .lock()
