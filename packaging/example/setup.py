@@ -21,7 +21,9 @@ from pathlib import Path
 
 def commit(repo: Path) -> str:
     return subprocess.run(
-        ["git", "-C", str(repo), "rev-parse", "HEAD"],
+        # A package installs the cell as root, and git won't read a
+        # repository somebody else owns without being told to.
+        ["git", "-c", f"safe.directory={repo}", "-C", str(repo), "rev-parse", "HEAD"],
         check=True,
         stdout=subprocess.PIPE,
         text=True,
