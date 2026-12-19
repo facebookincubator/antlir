@@ -191,6 +191,9 @@ impl Compile {
 
         let root_guard = rootless.map(|r| r.escalate()).transpose()?;
         for feature in self.features.as_inner() {
+            #[cfg(feature = "bundled_plugins")]
+            antlir2_plugins::compile(feature, &ctx)?;
+            #[cfg(not(feature = "bundled_plugins"))]
             feature.compile(&ctx)?;
         }
         drop(root_guard);

@@ -22,6 +22,7 @@ def _bad_impl(ctx: AnalysisContext) -> list[Provider]:
     analyzed_features = analyze_features(
         ctx = ctx,
         analyze_feature = toolchain.analyze_feature,
+        bundled = toolchain.bundled,
         features = features.features,
         identifier = "depgraph_test",
         phase = BuildPhase("compile"),
@@ -107,6 +108,7 @@ def _deterministic_depgraph_impl(ctx: AnalysisContext) -> list[Provider]:
     analyzed_features = analyze_features(
         ctx = ctx,
         analyze_feature = toolchain.analyze_feature,
+        bundled = toolchain.bundled,
         plugins = plugins,
         features = features_info.features,
         identifier = "depgraph_determinism",
