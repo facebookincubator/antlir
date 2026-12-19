@@ -1,0 +1,5 @@
+load(":defs.bzl", "antlir2_toolchains")
+
+oncall("antlir")
+
+antlir2_toolchains()
