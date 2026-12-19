@@ -1,9 +1,10 @@
-load("//antlir/bzl:build_defs.bzl", "rust_binary")
+load("//antlir/antlir2/toolchain:libexec.bzl", "antlir2_binary")
 
 oncall("antlir")
 
-rust_binary(
+antlir2_binary(
     name = "command_alias",
+    libexec_name = "image-command-alias",
     srcs = glob(["src/**/*.rs"]),
     visibility = ["PUBLIC"],
     deps = [

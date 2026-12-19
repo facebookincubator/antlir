@@ -1,10 +1,11 @@
+load("//antlir/antlir2/toolchain:libexec.bzl", "antlir2_binary")
 load("//antlir/antlir2/bzl/feature:defs.bzl", "feature")
-load("//antlir/bzl:build_defs.bzl", "rust_binary")
 
 oncall("antlir")
 
-rust_binary(
+antlir2_binary(
     name = "genrule_in_image",
+    libexec_name = "genrule-in-image",
     srcs = glob(["src/**/*.rs"]),
     visibility = ["PUBLIC"],
     deps = [

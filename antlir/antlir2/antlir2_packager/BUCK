@@ -1,13 +1,14 @@
+load("//antlir/antlir2/toolchain:libexec.bzl", "antlir2_binary")
 load("//antlir/antlir2/bzl/feature:defs.bzl", "feature")
-load("//antlir/antlir2/bzl/image:build_appliance.bzl", "build_appliance")
+load("//antlir/antlir2/bzl/image:build_appliance.bzl", "antlir2_appliance")
 load("//antlir/antlir2/bzl/image:defs.bzl", "image")
 load("//antlir/antlir2/bzl/package:defs.bzl", "package")
-load("//antlir/bzl:build_defs.bzl", "alias", "rust_binary")
+load("//antlir/bzl:build_defs.bzl", "alias")
 load("//antlir/bzl:internal_external.bzl", "internal_external")
 
 oncall("antlir")
 
-rust_binary(
+antlir2_binary(
     name = "antlir2-packager",
     srcs = glob(["src/**/*.rs"]),
     compatible_with = [
@@ -180,8 +181,9 @@ package.unprivileged_dir(
     visibility = ["//antlir/antlir2/antlir2_packager/facebook/..."],
 )
 
-build_appliance(
+antlir2_appliance(
     name = "packager-appliance.impl",
+    libexec_name = "packager",
     src = ":packager-appliance.dir",
     visibility = ["PUBLIC"],
 )
@@ -210,19 +212,22 @@ package.unprivileged_dir(
     visibility = [],
 )
 
-build_appliance(
+antlir2_appliance(
     name = "packager-appliance-ubuntu-noble.impl",
+    libexec_name = "packager-ubuntu-noble",
     src = ":packager-appliance-ubuntu-noble.dir",
     target_compatible_with = _NOBLE_TARGET_COMPATIBILITY,
     visibility = ["PUBLIC"],
 )
 
-# Outside fbsource the toolchains cell picks the packager appliance
+# Outside fbsource antlir builds its own packager appliance from the
+# centos10 repos, and the installed package carries the result as a
+# plain directory so projects don't rebuild it.
 alias(
     name = "packager-appliance",
     actual = internal_external(
         fb = "//antlir/antlir2/antlir2_packager/facebook:msdk-packager-appliance",
-        oss = "toolchains//:packager-appliance",
+        oss = ":packager-appliance.impl",
     ),
     visibility = ["PUBLIC"],
 )

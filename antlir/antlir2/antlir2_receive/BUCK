@@ -1,8 +1,8 @@
-load("//antlir/bzl:build_defs.bzl", "rust_binary")
+load("//antlir/antlir2/toolchain:libexec.bzl", "antlir2_binary")
 
 oncall("antlir")
 
-rust_binary(
+antlir2_binary(
     name = "antlir2-receive",
     srcs = glob(["src/**/*.rs"]),
     visibility = ["PUBLIC"],
@@ -10,10 +10,9 @@ rust_binary(
         "anyhow",
         "clap",
         "flate2",
-        "jwalk",
         "oci-spec",
-        # @oss-disable[end= ]: "serde",
-        # @oss-disable[end= ]: "serde_json",
+        "serde",
+        "serde_json",
         "tar",
         "tempfile",
         "thiserror",

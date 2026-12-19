@@ -1,13 +1,13 @@
+load("//antlir/antlir2/toolchain:libexec.bzl", "antlir2_binary")
 # @oss-disable[end= ]: load("@fbsource//tools/target_determinator/macros:ci.bzl", "ci")
 load("//antlir/antlir2/bzl/feature:defs.bzl", "feature")
 load("//antlir/antlir2/bzl/image:defs.bzl", "image")
 load("//antlir/antlir2/bzl/package:docker_archive.bzl", "docker_archive")
 load("//antlir/antlir2/testing:image_test.bzl", "image_python_test")
-load("//antlir/bzl:build_defs.bzl", "rust_binary")
 
 oncall("antlir")
 
-rust_binary(
+antlir2_binary(
     name = "make-oci-layer",
     srcs = ["src/main.rs"],
     visibility = ["PUBLIC"],

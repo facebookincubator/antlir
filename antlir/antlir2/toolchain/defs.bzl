@@ -6,6 +6,7 @@
 load("//antlir/antlir2/features:defs.bzl", "FeaturePluginInfo")
 load("//antlir/bzl:build_defs.bzl", "toolchain_alias")
 load("//antlir/bzl:internal_external.bzl", "is_facebook")
+load(":libexec.bzl", "antlir2_libexec")
 
 Antlir2ToolchainInfo = provider(
     fields = {
@@ -198,9 +199,17 @@ antlir2_prebuilt_toolchain = rule(
 )
 
 def antlir2_toolchains():
-    """Define the `antlir2` toolchain alias and its source-built toolchain."""
+    """Define the `antlir2` toolchain alias and the toolchain behind it.
+
+    Outside fbsource, a project that sets [antlir2] libexec gets the
+    installed binaries here without this file changing shape at all:
+    the binary and plugin targets themselves resolve to libexec (see
+    libexec.bzl), because every feature pulls its plugin target into a
+    layer's graph whether the toolchain mentions it or not.
+    """
+    name = "antlir2-installed" if antlir2_libexec() else "antlir2-source"
     antlir2_toolchain(
-        name = "antlir2-source",
+        name = name,
         analyze_feature = select({
             "DEFAULT": "antlir//antlir/antlir2/antlir2_depgraph_if:analyze",
             "antlir//antlir/antlir2/cfg:feature_plugins[bundled]": "antlir//antlir/antlir2/antlir2:antlir2",
@@ -239,6 +248,6 @@ def antlir2_toolchains():
     else:
         toolchain_alias(
             name = "antlir2",
-            actual = ":antlir2-source",
+            actual = ":" + name,
             visibility = ["PUBLIC"],
         )

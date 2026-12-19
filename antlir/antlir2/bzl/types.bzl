@@ -62,7 +62,11 @@ BuildApplianceInfo = provider(
     fields = {
         # For Build Appliance images, exact ownership and other fs metadata (aside
         # from executable bits, which RE will preserve) doesn't matter, so we can
-        # directly use a plain directory as the build appliance.
-        "dir": Artifact,
+        # directly use a plain directory as the build appliance. That directory
+        # is an artifact when buck built or downloaded it, and an absolute path
+        # when it came with an installed antlir2 package: appliances are hundreds
+        # of megabytes of rootfs, and there's no reason for every project to
+        # copy one into its buck-out just so antlir2 can bind-mount it.
+        "dir": Artifact | str,
     }
 )

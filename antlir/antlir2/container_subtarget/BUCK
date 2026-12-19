@@ -1,9 +1,10 @@
-load("//antlir/bzl:build_defs.bzl", "rust_binary")
+load("//antlir/antlir2/toolchain:libexec.bzl", "antlir2_binary")
 
 oncall("antlir")
 
-rust_binary(
+antlir2_binary(
     name = "run",
+    libexec_name = "container-run",
     srcs = glob(["src/**/*.rs"]),
     resources = {
         "container-subtarget.service": "container-subtarget.service",

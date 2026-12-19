@@ -1,10 +1,12 @@
-load("//antlir/bzl:build_defs.bzl", "alias", "rust_binary")
+load("//antlir/antlir2/toolchain:libexec.bzl", "antlir2_binary")
+load("//antlir/bzl:build_defs.bzl", "alias")
 load("//antlir/bzl:internal_external.bzl", "internal_external")
 
 oncall("antlir")
 
-rust_binary(
+antlir2_binary(
     name = "makerepo.rc",
+    libexec_name = "makerepo",
     srcs = glob(["src/**/*.rs"]),
     crate = "makerepo",
     visibility = [],

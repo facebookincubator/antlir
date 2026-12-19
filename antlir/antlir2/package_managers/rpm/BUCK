@@ -1,8 +1,8 @@
-load("//antlir/bzl:build_defs.bzl", "rust_binary")
+load("//antlir/antlir2/toolchain:libexec.bzl", "antlir2_binary")
 
 oncall("antlir")
 
-rust_binary(
+antlir2_binary(
     name = "rpm-manifest",
     srcs = ["rpm_manifest.rs"],
     crate_root = "rpm_manifest.rs",

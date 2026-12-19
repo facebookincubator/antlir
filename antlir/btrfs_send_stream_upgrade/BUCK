@@ -1,4 +1,5 @@
-load("//antlir/bzl:build_defs.bzl", "rust_binary", "rust_library", "rust_unittest")
+load("//antlir/antlir2/toolchain:libexec.bzl", "antlir2_binary")
+load("//antlir/bzl:build_defs.bzl", "rust_library", "rust_unittest")
 
 oncall("antlir")
 
@@ -26,8 +27,9 @@ rust_library(
     ],
 )
 
-rust_binary(
+antlir2_binary(
     name = "btrfs_send_stream_upgrade",
+    libexec_name = "btrfs-send-stream-upgrade",
     srcs = ["src/main.rs"],
     visibility = [
         "PUBLIC", # @oss-enable

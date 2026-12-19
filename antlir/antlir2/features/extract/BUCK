@@ -1,5 +1,5 @@
+load("//antlir/antlir2/toolchain:libexec.bzl", "antlir2_binary")
 load("//antlir/antlir2/features:defs.bzl", "feature_impl")
-load("//antlir/bzl:build_defs.bzl", "rust_binary")
 
 oncall("antlir")
 
@@ -12,7 +12,7 @@ feature_impl(
     ],
 )
 
-rust_binary(
+antlir2_binary(
     name = "extract-analyze",
     srcs = ["extract_analyze.rs"],
     visibility = ["PUBLIC"],

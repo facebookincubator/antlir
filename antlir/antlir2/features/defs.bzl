@@ -13,6 +13,7 @@ load("@prelude//rust:link_info.bzl", "RustLinkInfo")
 load("@prelude//utils:selects.bzl", "selects")
 load("//antlir/antlir2/bzl:platform.bzl", "rule_with_default_target_platform")
 # @oss-disable[end= ]: load("//antlir/antlir2/facebook:deps_test.bzl", "blocklist_deps_test")
+load("//antlir/antlir2/toolchain:libexec.bzl", "antlir2_libexec", "antlir2_version", "copy_prebuilt_plugin")
 load("//antlir/buck2/bzl:ensure_single_output.bzl", "ensure_single_output")
 load("//antlir/bzl:build_defs.bzl", "rust_library")
 load("//antlir/bzl:oss_shim.bzl", blocklist_deps_test = "ret_none") # @oss-enable
@@ -59,6 +60,33 @@ _feature_plugin = rule(
 )
 
 feature_plugin = rule_with_default_target_platform(_feature_plugin)
+
+def _prebuilt_impl(ctx: AnalysisContext) -> list[Provider]:
+    plugin, lib_dir = copy_prebuilt_plugin(ctx, ctx.label.name)
+    return [
+        FeaturePluginInfo(plugin = plugin, libs = lib_dir),
+        DefaultInfo(plugin, sub_targets = {"libs": [DefaultInfo(lib_dir)]}),
+    ]
+
+_prebuilt_feature_plugin = rule(
+    impl = _prebuilt_impl,
+    attrs = {
+        "path": attrs.string(),
+        "version": attrs.string(default = ""),
+    },
+)
+
+def _is_builtin_plugin() -> bool:
+    # Antlir's own plugins ship in the package. A feature a consuming
+    # project defines for itself, and antlir's test-only features, keep
+    # building from source: they aren't in the installed toolchain and
+    # there's no reason to pretend they are.
+    return (
+        native.repository_name() == "@antlir" and
+        native.package_name().startswith("antlir/antlir2/features/") and
+        "/test_only_features/" not in native.package_name() and
+        not native.package_name().endswith("/tests")
+    )
 
 def feature_impl(
     *,
@@ -141,18 +169,31 @@ def feature_impl(
             "static_assertions",
             "tracing",
             "tracing-core",
-            "//antlir/antlir2/antlir2_compile:antlir2_compile",
-            "//antlir/antlir2/antlir2_depgraph_if:antlir2_depgraph_if",
-            "//antlir/antlir2/antlir2_features:antlir2_features",
+            "antlir//antlir/antlir2/antlir2_compile:antlir2_compile",
+            "antlir//antlir/antlir2/antlir2_depgraph_if:antlir2_depgraph_if",
+            "antlir//antlir/antlir2/antlir2_features:antlir2_features",
         ],
         resources = resources,
     )
 
-    feature_plugin(
-        name = name,
-        lib = ":{}.linked".format(name),
-        visibility = plugin_visibility or visibility or ["PUBLIC"],
-    )
+    libexec = antlir2_libexec()
+    if libexec and _is_builtin_plugin():
+        # Every feature pulls its plugin target into the layer's graph,
+        # so this target is where a prebuilt toolchain has to take over.
+        # The .lib and .linked targets above stay defined, they just
+        # aren't anything the image build depends on any more.
+        rule_with_default_target_platform(_prebuilt_feature_plugin)(
+            name = name,
+            path = libexec.removesuffix("/") + "/plugins/" + name + ".so",
+            version = antlir2_version(),
+            visibility = plugin_visibility or visibility or ["PUBLIC"],
+        )
+    else:
+        feature_plugin(
+            name = name,
+            lib = ":{}.linked".format(name),
+            visibility = plugin_visibility or visibility or ["PUBLIC"],
+        )
 
     blocklist_deps_test(
         name = name + "--test-deps",

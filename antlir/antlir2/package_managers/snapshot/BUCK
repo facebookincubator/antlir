@@ -1,3 +1,4 @@
+load("//antlir/antlir2/toolchain:libexec.bzl", "antlir2_binary")
 load("@prelude//:rules.bzl", "constraint")
 load("//antlir/bzl:build_defs.bzl", "alias", "rust_binary", "rust_library")
 load("//antlir/bzl:internal_external.bzl", "internal_external")
@@ -42,8 +43,9 @@ rust_library(
     ],
 )
 
-rust_binary(
+antlir2_binary(
     name = "metadata.real",
+    libexec_name = "snapshot-metadata",
     srcs = glob(["metadata/src/**/*.rs"]),
     crate = "metadata",
     crate_root = "metadata/src/main.rs",
@@ -96,8 +98,9 @@ alias(
 # `download_packages_subtargets.bzl` back to `actions.download_file`.
 # Only http(s) URLs reach it: `download.bzl` resolves `mf://` URLs to
 # http first (see `snapshot_urls.bzl`).
-rust_binary(
+antlir2_binary(
     name = "download.real",
+    libexec_name = "snapshot-download",
     srcs = glob(["download/src/**/*.rs"]),
     crate = "download",
     crate_root = "download/src/main.rs",
@@ -120,6 +123,9 @@ alias(
     visibility = ["PUBLIC"],
 )
 
+# Not in the prebuilt package: this is the tool that makes new
+# snapshots, it isn't part of building an image, and fbinit-tokio
+# doesn't exist outside fbsource.
 rust_binary(
     name = "snapshot.real",
     srcs = glob(["snapshot/src/**/*.rs"]),
