@@ -149,19 +149,25 @@ pub(crate) fn setup_isolation(isol: &IsolationContext) -> Result<()> {
         )
         .context("while mounting ephemeral overlayfs root")?;
     } else {
-        let mut root_flags = MsFlags::MS_BIND | MsFlags::MS_REC;
-        if *readonly {
-            root_flags |= MsFlags::MS_RDONLY;
-        }
-
         mount(
             Some(layer.as_ref()),
             &newroot.abspath(),
             None::<&str>,
-            root_flags,
+            MsFlags::MS_BIND | MsFlags::MS_REC,
             None::<&str>,
         )
         .context("while mounting root layer")?;
+
+        // MS_BIND ignores MS_RDONLY, so a read-only root wasn't one:
+        // drivers were quietly creating mountpoints and caches in
+        // buck-out appliances. Appliances are built with the
+        // mountpoints isolation needs, which is what lets this be
+        // read-only for real, including one a package installed under
+        // /usr that the user couldn't write to anyway.
+        if *readonly {
+            crate::new_mount_api::make_mount_readonly(&newroot.abspath())
+                .context("while making root layer readonly")?;
+        }
     }
 
     let newroot = scratch

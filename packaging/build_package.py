@@ -184,8 +184,8 @@ def stage_binary(src: Path, libexec: Path, name: str, strip: bool) -> None:
 # build_appliance_from_repos. The packager appliances don't have that
 # problem, since packaging an image doesn't care which OS is inside it.
 APPLIANCES = {
-    "antlir//flavor/centos10:build-appliance.tar.zst": "bootstrap-rpm",
-    "antlir//flavor/debian-trixie:build-appliance.tar.zst": "bootstrap-deb",
+    "antlir//antlir/antlir2/build_appliance:bootstrap-rpm.dir": "bootstrap-rpm",
+    "antlir//antlir/antlir2/build_appliance:bootstrap-deb.dir": "bootstrap-deb",
     "antlir//antlir/antlir2/antlir2_packager:packager-appliance.dir": "packager",
     "antlir//antlir/antlir2/antlir2_packager:packager-appliance-ubuntu-noble.dir": "packager-ubuntu-noble",
 }
@@ -598,7 +598,8 @@ def _deb_ar(members: list[tuple[str, bytes]]) -> bytes:
 
 def _tar_bytes(entries) -> bytes:
     out = io.BytesIO()
-    with tarfile.open(fileobj=out, mode="w:gz") as tar:
+    # dpkg rejects the PAX headers Python writes by default.
+    with tarfile.open(fileobj=out, mode="w:gz", format=tarfile.GNU_FORMAT) as tar:
         for name, path, data in entries:
             if path is not None:
                 tar.add(path, arcname=name, recursive=False)

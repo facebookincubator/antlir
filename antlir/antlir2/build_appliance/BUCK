@@ -1,5 +1,5 @@
 load("//antlir/antlir2/bzl/feature:defs.bzl", "feature")
-load("//antlir/antlir2/bzl/image:build_appliance.bzl", "antlir2_appliance")
+load("//antlir/antlir2/bzl/image:build_appliance.bzl", "APPLIANCE_FILE_MOUNTPOINTS", "APPLIANCE_MOUNTPOINTS", "antlir2_appliance", "appliance_with_mountpoints")
 load("//antlir/bzl:internal_external.bzl", "is_facebook")
 load(":defs.bzl", "build_appliance_from_repos")
 
@@ -28,23 +28,7 @@ feature.new(
             "//antlir/antlir2/os/package_manager:package_manager[apt]": "//antlir/antlir2/package_managers/apt/build_appliance:features",
             "DEFAULT": "//antlir/antlir2/package_managers/dnf/build_appliance:features",
         }),
-        feature.ensure_dirs_exist(dirs = "/__antlir2__"),
-        feature.ensure_subdirs_exist(
-            into_dir = "/__antlir2__",
-            subdirs_to_create = "root",
-        ),
-        feature.ensure_subdirs_exist(
-            into_dir = "/__antlir2__",
-            subdirs_to_create = "build_appliance",
-        ),
-        feature.ensure_subdirs_exist(
-            into_dir = "/__antlir2__",
-            subdirs_to_create = "working_directory",
-        ),
-        feature.ensure_subdirs_exist(
-            into_dir = "/__antlir2__",
-            subdirs_to_create = "out",
-        ),
+        ":mountpoints",
     ],
     visibility = [
         "PUBLIC",
@@ -63,17 +47,29 @@ feature.new(
 #
 # Inside fbsource the appliances under facebook/images already do this
 # job, so none of these targets exist there.
+appliance_with_mountpoints(
+    name = "bootstrap-rpm.dir",
+    src = "antlir//flavor/centos10:build-appliance.tar.zst",
+    visibility = [],
+) if not is_facebook else None
+
+appliance_with_mountpoints(
+    name = "bootstrap-deb.dir",
+    src = "antlir//flavor/debian-trixie:build-appliance.tar.zst",
+    visibility = [],
+) if not is_facebook else None
+
 antlir2_appliance(
     name = "bootstrap-rpm",
     libexec_name = "bootstrap-rpm",
-    src = "antlir//flavor/centos10:build-appliance.tar.zst",
+    src = ":bootstrap-rpm.dir",
     visibility = ["PUBLIC"],
 ) if not is_facebook else None
 
 antlir2_appliance(
     name = "bootstrap-deb",
     libexec_name = "bootstrap-deb",
-    src = "antlir//flavor/debian-trixie:build-appliance.tar.zst",
+    src = ":bootstrap-deb.dir",
     visibility = ["PUBLIC"],
 ) if not is_facebook else None
 
@@ -91,3 +87,21 @@ antlir2_appliance(
         ("ubuntu-stonking", "deb"),
     ]
 ] if not is_facebook else None
+
+# Every place isolation mounts something over an appliance. An
+# appliance carries these itself so its root can be genuinely
+# read-only, with no overlay: that matters most for one a package
+# installed under /usr, which whoever is building images couldn't
+# write to if they wanted to. Keep this in step with the tmpfs and
+# bind mounts in antlir2_isolate's callers.
+feature.new(
+    name = "mountpoints",
+    features = [
+        feature.ensure_dirs_exist(dirs = dir)
+        for dir in APPLIANCE_MOUNTPOINTS
+    ] + [
+        feature.install_text(dst = path, text = "")
+        for path in APPLIANCE_FILE_MOUNTPOINTS
+    ],
+    visibility = ["PUBLIC"],
+)
