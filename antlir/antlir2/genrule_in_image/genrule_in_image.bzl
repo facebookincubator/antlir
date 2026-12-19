@@ -13,6 +13,7 @@ load("//antlir/antlir2/bzl/image:layer.bzl", "layer_rule")
 load("//antlir/antlir2/bzl/image:mounts.bzl", "all_mounts", "genrule_mount_args")
 load("//antlir/antlir2/features:defs.bzl", "FeaturePluginPluginKind")
 load("//antlir/antlir2/os:package.bzl", "get_default_os_for_package")
+load("//antlir/antlir2/toolchain:defs.bzl", "Antlir2ToolchainInfo")
 
 def _impl(ctx: AnalysisContext) -> list[Provider] | Promise:
     out = None
@@ -90,11 +91,10 @@ def _impl(ctx: AnalysisContext) -> list[Provider] | Promise:
         return ctx.actions.anon_target(
             layer_rule,
             {
-                "antlir2": ctx.attrs._layer_antlir2,
+                "antlir2": ctx.attrs._layer_toolchain,
                 "name": "genrule_layer//{}:{}".format(ctx.label.package, ctx.label.name),
                 "parent_layer": ctx.attrs.layer,
                 "rootless": ctx.attrs._rootless,
-                "_analyze_feature": ctx.attrs._layer_analyze_feature,
                 "_feature_features": [ctx.attrs._prep_feature],
                 "_plugins": ctx.plugins[FeaturePluginPluginKind],
                 "_run_container": None,
@@ -126,8 +126,7 @@ _genrule_in_image = rule(
         "out": attrs.option(attrs.string(), default = None),
         "outs": attrs.option(attrs.dict(attrs.string(), attrs.string()), default = None),
         "_genrule_in_image": attrs.default_only(attrs.exec_dep(default = "antlir//antlir/antlir2/genrule_in_image:genrule_in_image")),
-        "_layer_analyze_feature": attrs.exec_dep(default = "antlir//antlir/antlir2/antlir2_depgraph_if:analyze"),
-        "_layer_antlir2": attrs.exec_dep(default = "antlir//antlir/antlir2/antlir2:antlir2"),
+        "_layer_toolchain": attrs.toolchain_dep(default = "antlir//antlir/antlir2/toolchain:antlir2", providers = [Antlir2ToolchainInfo]),
         "_prep_feature": attrs.default_only(attrs.dep(default = "antlir//antlir/antlir2/genrule_in_image:prep", pulls_plugins = [FeaturePluginPluginKind])),
     }
     | attrs_selected_by_cfg

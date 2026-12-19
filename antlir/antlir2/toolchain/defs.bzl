@@ -36,6 +36,7 @@ def _impl(ctx: AnalysisContext) -> list[Provider]:
         sub_targets["plugins/" + label] = [DefaultInfo(info.plugin, sub_targets = {"libs": [DefaultInfo(info.libs)]})]
     return [
         DefaultInfo(sub_targets = sub_targets),
+        ctx.attrs.antlir2[RunInfo],
         Antlir2ToolchainInfo(
             analyze_feature = ctx.attrs.analyze_feature[RunInfo],
             antlir2 = ctx.attrs.antlir2[RunInfo],
