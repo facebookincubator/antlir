@@ -109,6 +109,10 @@ _FB_PLUGINS = (
     else []
 )
 
+# Every builtin plugin target, for consumers that need the plugin
+# files themselves (the source toolchain above, the msdk archive).
+ANTLIR2_PLUGIN_TARGETS = _OSS_PLUGINS + _FB_PLUGINS
+
 def antlir2_toolchains():
     """Define the `antlir2` toolchain alias and its source-built toolchain."""
     antlir2_toolchain(
