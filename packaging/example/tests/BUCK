@@ -22,3 +22,12 @@ buck_sh_test(
     ],
     test = "check-image.sh",
 )
+
+# The cpio belongs in a test rather than a second buck2 invocation in
+# CI, where the filesystem crawler would rescan an antlir2-out full of
+# mode-000 files and give up.
+buck_sh_test(
+    name = "centos-cpio",
+    args = ["$(location //images:hello.cpio)"],
+    test = "check-cpio.sh",
+)

@@ -94,7 +94,7 @@ jobs:
       - name: Install antlir
         run: |
           sudo apt-get update
-          sudo apt-get install -y "$RUNNER_TEMP"/antlir-package/*.deb
+          sudo apt-get install -y cpio "$RUNNER_TEMP"/antlir-package/*.deb
           /usr/libexec/antlir/antlir2 --help > /dev/null
           cat /usr/share/antlir/version
           ls /usr/lib/antlir/antlir/antlir2/bzl/image
@@ -168,4 +168,3 @@ jobs:
             exit 1
           fi
           ./buck2 test //tests:
-          ./buck2 build //images:hello.cpio --show-output
