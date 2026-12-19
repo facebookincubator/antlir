@@ -193,6 +193,18 @@ if is_facebook:
             has_platform_toolchain = False,
         ),
     ])
+# TODO: come up with a better way to manage this oss/internal split
+else:
+    OSES.extend([
+        _new_os(
+            name = "centos9",
+            package_managers = ["yum", "rpm", "dnf"],
+        ),
+        _new_os(
+            name = "centos10",
+            package_managers = ["yum", "rpm", "dnf"],
+        ),
+    ])
 
 # Syntax `tuple[str, ...]` is erroneously declared invalid
 # @lint-ignore BUCKFORMAT
