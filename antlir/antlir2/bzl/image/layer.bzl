@@ -24,8 +24,7 @@ load(
 )
 load("//antlir/antlir2/os:package.bzl", "get_default_os_for_package")
 # @oss-disable[end= ]: load("//antlir/antlir2/os/facebook:package.bzl", "get_default_rou_for_package")
-load("//antlir/antlir2/package_managers/dnf/rules:repo.bzl", "RepoInfo", "RepoSetInfo")
-load("//antlir/antlir2/package_managers/yum:repo.bzl", "YumRepoInfo")
+load("//antlir/antlir2/package_managers/yum:repo.bzl", "YumRepoInfo", "YumRepoSetInfo")
 load("//antlir/bzl:build_defs.bzl", "config", "get_visibility")
 load("//antlir/bzl:constants.bzl", "REPO_CFG")
 load("//antlir/bzl:internal_external.bzl", "is_facebook")
@@ -265,21 +264,21 @@ def _impl(ctx: AnalysisContext) -> Promise:
     ).promise.map(partial(_impl_with_features, ctx = ctx))
 
 def _extra_repo_name_to_repo(repo_name: str, flavor_info: FlavorInfo) -> Dependency | None:
-    default_repos = flavor_info.dnf_info.default_repo_set[RepoSetInfo].repos
-    extra_repos = flavor_info.dnf_info.default_extra_repo_set[RepoSetInfo].repos
+    default_repos = list(flavor_info.dnf_info.default_repo_set[YumRepoSetInfo].repos.values())
+    extra_repos = list(flavor_info.dnf_info.default_extra_repo_set[YumRepoSetInfo].repos.values())
 
     for repo in extra_repos:
-        if repo[RepoInfo].logical_id == repo_name:
+        if repo[YumRepoInfo].logical_id == repo_name:
             return repo
 
     for repo in default_repos:
-        if repo[RepoInfo].logical_id == repo_name:
+        if repo[YumRepoInfo].logical_id == repo_name:
             return None
 
     fail(
         "Unknown extra repo: {}. Possible choices are {}".format(
             repo_name,
-            [repo[RepoInfo].logical_id for repo in extra_repos],
+            [repo[YumRepoInfo].logical_id for repo in extra_repos],
         )
     )
 
@@ -326,9 +325,9 @@ def _impl_with_features(features: ProviderCollection, *, ctx: AnalysisContext) -
     if types.is_list(ctx.attrs.dnf_available_repos):
         dnf_available_repos = ctx.attrs.dnf_available_repos
     elif ctx.attrs.dnf_available_repos != None:
-        dnf_available_repos = list(ctx.attrs.dnf_available_repos[RepoSetInfo].repos)
+        dnf_available_repos = list(ctx.attrs.dnf_available_repos[YumRepoSetInfo].repos.values())
     else:
-        dnf_available_repos = list(flavor_info.dnf_info.default_repo_set[RepoSetInfo].repos)
+        dnf_available_repos = list(flavor_info.dnf_info.default_repo_set[YumRepoSetInfo].repos.values())
 
     dnf_additional_repos = ctx.attrs.dnf_additional_repos or []
     if not types.is_list(dnf_additional_repos):
@@ -341,9 +340,9 @@ def _impl_with_features(features: ProviderCollection, *, ctx: AnalysisContext) -
             extra_repo = _extra_repo_name_to_repo(repo, flavor_info)
             if extra_repo != None:
                 dnf_available_repos.append(extra_repo)
-        elif RepoSetInfo in repo:
-            dnf_available_repos.extend(repo[RepoSetInfo].repos)
-        elif RepoInfo in repo or YumRepoInfo in repo:
+        elif YumRepoSetInfo in repo:
+            dnf_available_repos.extend(repo[YumRepoSetInfo].repos.values())
+        elif YumRepoInfo in repo:
             dnf_available_repos.append(repo)
         else:
             fail("Unknown type for repo {} in dnf_additional_repos: ".format(repo))
@@ -351,16 +350,14 @@ def _impl_with_features(features: ProviderCollection, *, ctx: AnalysisContext) -
     for logical_id in ctx.attrs.dnf_exclude_repos:
         to_remove = None
         for repo in dnf_available_repos:
-            if RepoInfo in repo and repo[RepoInfo].logical_id == logical_id:
+            if repo[YumRepoInfo].logical_id == logical_id:
                 to_remove = repo
                 break
-            # YumRepoInfo no longer has logical_id, so we don't support excluding it by logical_id
-            # (it will be matched via feature-level repos instead)
         if not to_remove:
             fail(
                 "Logical id '{}' does not match any repo ({}), remove it".format(
                     logical_id,
-                    [r[RepoInfo].logical_id for r in dnf_available_repos if RepoInfo in r],
+                    [r[YumRepoInfo].logical_id for r in dnf_available_repos],
                 )
             )
         dnf_available_repos.remove(to_remove)
@@ -646,11 +643,11 @@ _layer_attrs = {
     "default_mountpoint": attrs.option(attrs.string(), default = None),
     "dnf_additional_repos": attrs.option(
         attrs.one_of(
-            attrs.dep(providers = [RepoSetInfo]),
+            attrs.dep(providers = [YumRepoSetInfo]),
             attrs.list(
                 attrs.one_of(
-                    # TODO: bring back providers when we only have YumRepoInfo,
-                    # right now one_of doesn't let us express X or Y provider
+                    # A repo or a repo set: one_of can't express either
+                    # provider on one dep, so the impl tells them apart.
                     attrs.dep(),
                     attrs.string(),
                 ),
@@ -663,10 +660,8 @@ _layer_attrs = {
     ),
     "dnf_available_repos": attrs.option(
         attrs.one_of(
-            # TODO: bring back providers when we only have YumRepoInfo,
-            # right now one_of doesn't let us express X or Y provider
-            attrs.list(attrs.dep()),
-            attrs.dep(providers = [RepoSetInfo]),
+            attrs.list(attrs.dep(providers = [YumRepoInfo])),
+            attrs.dep(providers = [YumRepoSetInfo]),
         ),
         default = None,
         doc = """
@@ -675,7 +670,7 @@ _layer_attrs = {
         """,
     ),
     "dnf_exclude_repos": attrs.list(
-        attrs.string(doc = "RepoInfo logical_id to exclude from the otherwise available repos"),
+        attrs.string(doc = "YumRepoInfo logical_id to exclude from the otherwise available repos"),
         default = [],
         doc = """
             Hide some repos from dnf resolution
@@ -703,9 +698,8 @@ _layer_attrs = {
     "_binaries_require_repo": binaries_require_repo.optional_attr,
     "_dnf_auto_additional_repos": attrs.list(
         attrs.one_of(
-            attrs.dep(providers = [RepoInfo]),
-            attrs.dep(providers = [RepoSetInfo]),
             attrs.dep(providers = [YumRepoInfo]),
+            attrs.dep(providers = [YumRepoSetInfo]),
         ),
         # the true default is populated at the macro level
         default = [],

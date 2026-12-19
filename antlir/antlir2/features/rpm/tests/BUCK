@@ -4,11 +4,11 @@ load("//antlir/antlir2/bzl:configured_alias.bzl", "antlir2_configured_alias")
 load("//antlir/antlir2/bzl/feature:defs.bzl", "feature")
 load("//antlir/antlir2/bzl/image:defs.bzl", "image")
 load("//antlir/antlir2/os:oses.bzl", "OSES")
-load("//antlir/antlir2/package_managers/dnf/rules:repo.bzl", "repo_set")
+load("//antlir/antlir2/package_managers/yum:repo.bzl", "repo_set")
 load("//antlir/antlir2/testing:image_diff_test.bzl", "image_diff_test")
 load("//antlir/antlir2/testing:image_test.bzl", "image_python_test", "image_sh_test")
 load("//antlir/bzl:build_defs.bzl", "alias", "buck_genrule", "python_binary", "python_unittest")
-load("//antlir/bzl:internal_external.bzl", "internal_external")
+load("//antlir/bzl:internal_external.bzl", "internal_external", "is_facebook")
 load(":defs.bzl", "expected_t", "test_rpms")
 
 oncall("antlir")
@@ -58,7 +58,7 @@ repo_set(
         {"DEFAULT": []}
         | {
             os.select_key: internal_external(
-                fb = ["//bot_generated/antlir/rpm/fast_snapshot/by_flavor:" + os.name],
+                fb = ["//bot_generated/antlir/snapshot/bot_generated/antlir/sync_with_dnf_conf/repo_sets:" + os.name],
                 oss = [],
             )
             for os in OSES
@@ -592,7 +592,7 @@ antlir2_configured_alias(
     name = "test-postscript-tmpdir-not-left-behind-dnf5",
     actual = ":test-postscript-tmpdir-not-left-behind",
     default_os = "eln",
-)
+) if is_facebook else None
 
 test_rpms(
     name = "postscript-proc-self",
@@ -643,7 +643,7 @@ antlir2_configured_alias(
     name = "test-postscript-lua-dnf5",
     actual = ":test-postscript-lua",
     default_os = "eln",
-)
+) if is_facebook else None
 
 image_python_test(
     name = "test-db-backend",
