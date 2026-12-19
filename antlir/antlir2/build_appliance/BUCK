@@ -1,4 +1,7 @@
 load("//antlir/antlir2/bzl/feature:defs.bzl", "feature")
+load("//antlir/antlir2/bzl/image:build_appliance.bzl", "antlir2_appliance")
+load("//antlir/bzl:internal_external.bzl", "is_facebook")
+load(":defs.bzl", "build_appliance_from_repos")
 
 oncall("antlir")
 
@@ -47,3 +50,44 @@ feature.new(
         "PUBLIC",
     ],
 )
+
+# Outside fbsource there are two bootstrap appliances, one for each
+# package manager, and the installed package carries them as plain
+# directories. They aren't what images normally build with: each
+# operating system's real appliance below is built from that project's
+# own repos, compiled by the matching bootstrap, so a project that
+# pins its own snapshots gets an appliance made from them. CentOS 10
+# and Debian trixie are the bootstraps because somebody has to be
+# first, and both package managers read the other releases' metadata
+# happily enough.
+#
+# Inside fbsource the appliances under facebook/images already do this
+# job, so none of these targets exist there.
+antlir2_appliance(
+    name = "bootstrap-rpm",
+    libexec_name = "bootstrap-rpm",
+    src = "antlir//flavor/centos10:build-appliance.tar.zst",
+    visibility = ["PUBLIC"],
+) if not is_facebook else None
+
+antlir2_appliance(
+    name = "bootstrap-deb",
+    libexec_name = "bootstrap-deb",
+    src = "antlir//flavor/debian-trixie:build-appliance.tar.zst",
+    visibility = ["PUBLIC"],
+) if not is_facebook else None
+
+# CentOS 9 has no repos in the open source tree yet, so it builds with
+# the bootstrap directly rather than pretending it can make its own.
+[
+    build_appliance_from_repos(
+        name = os,
+        bootstrap = ":bootstrap-" + bootstrap,
+    )
+    for os, bootstrap in [
+        ("centos10", "rpm"),
+        ("debian-trixie", "deb"),
+        ("ubuntu-noble", "deb"),
+        ("ubuntu-stonking", "deb"),
+    ]
+] if not is_facebook else None

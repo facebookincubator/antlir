@@ -3,6 +3,7 @@
 # This source code is licensed under the MIT license found in the
 # LICENSE file in the root directory of this source tree.
 
+load("//antlir/antlir2/bzl:config.bzl", "antlir2_config")
 load("//antlir/bzl:internal_external.bzl", "internal_external", "is_facebook")
 
 arch_t = record(
@@ -47,6 +48,11 @@ os_t = record(
     package_managers = list[str],
 )
 
+# The open source operating systems whose repos can build their own
+# appliance. Keep this in step with the targets in
+# //antlir/antlir2/build_appliance.
+_OSES_WITH_REPOS = ["centos10", "debian-trixie", "ubuntu-noble", "ubuntu-stonking"]
+
 def _new_os(name: str, **kwargs):
     kwargs.setdefault(
         "architectures",
@@ -56,23 +62,52 @@ def _new_os(name: str, **kwargs):
         ),
     )
     kwargs.setdefault("select_key", "antlir//antlir/antlir2/os:" + name)
+    # Antlir's own flavor and appliance for this OS, unless the
+    # project building the image points antlir at its own. The labels
+    # are absolute because `//flavor/...` would mean the consuming
+    # project's root cell once antlir is an external cell.
+    config_name = name.replace("-", "_").replace(".", "_")
     kwargs.setdefault(
         "flavor",
-        internal_external(
-            fb = "antlir//antlir/antlir2/facebook/flavor/",
-            oss = "//flavor/",
-        )
-        + name
-        + ":"
-        + name,
-    )
-    kwargs.setdefault(
-        "build_appliance",
-        internal_external(
-            fb = "antlir//antlir/antlir2/facebook/images/build_appliance/{}:build-appliance".format(name),
-            oss = "toolchains//:build-appliance-{}".format(name),
+        antlir2_config(
+            config_name + "_flavor",
+            internal_external(
+                fb = "antlir//antlir/antlir2/facebook/flavor/",
+                oss = "antlir//flavor/",
+            )
+            + name
+            + ":"
+            + name,
         ),
     )
+    # An operating system with repos gets a real appliance built from
+    # them, compiled by the bootstrap for its package manager. One
+    # without repos yet, CentOS 9 in the open source tree, builds with
+    # the bootstrap itself. A project with a prebuilt appliance it
+    # trusts overrides either of them in .buckconfig.
+    kwargs.setdefault(
+        "build_appliance",
+        antlir2_config(
+            config_name + "_build_appliance",
+            internal_external(
+                fb = "antlir//antlir/antlir2/facebook/images/build_appliance/{}:build-appliance".format(name),
+                oss = "antlir//antlir/antlir2/build_appliance:" + (
+                    name if name in _OSES_WITH_REPOS else (
+                        "bootstrap-deb" if "apt" in kwargs.get("package_managers", []) else "bootstrap-rpm"
+                    )
+                ),
+            ),
+        ),
+    )
+    # The operating systems below that name their flavor or appliance
+    # outright are just as overridable as the ones that take a default.
+    if isinstance(kwargs["flavor"], str):
+        kwargs["flavor"] = antlir2_config(config_name + "_flavor", kwargs["flavor"])
+    if isinstance(kwargs["build_appliance"], str):
+        kwargs["build_appliance"] = antlir2_config(
+            config_name + "_build_appliance",
+            kwargs["build_appliance"],
+        )
     kwargs.setdefault("target", "antlir//antlir/antlir2/os:" + name)
     kwargs.setdefault("has_platform_toolchain", True)
     kwargs.setdefault("python", new_python_t())
@@ -88,7 +123,7 @@ OSES = [
         # installed, but is not strictly necessary right now
         build_appliance = internal_external(
             fb = "antlir//antlir/antlir2/facebook/images/build_appliance/centos9:build-appliance",
-            oss = "toolchains//:build-appliance-centos9",
+            oss = "antlir//antlir/antlir2/build_appliance:bootstrap-rpm",
         ),
         has_platform_toolchain = False,
     ),

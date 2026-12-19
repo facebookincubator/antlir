@@ -3,6 +3,7 @@ load("//antlir/bzl:build_defs.bzl", "http_archive")
 
 http_archive(
     name = "build-appliance.tar.zst",
+    visibility = ["antlir//antlir/antlir2/build_appliance/..."],
     urls = select({
         "ovr_config//cpu:arm64": [
             "https://github.com/facebookincubator/antlir/releases/download/bootstrap-build-appliance-2/build-appliance-debian-trixie-arm64.tar.zst",
