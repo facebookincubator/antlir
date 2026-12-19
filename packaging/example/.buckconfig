@@ -1,0 +1,56 @@
+# Antlir comes from the installed package: its bzl files are an
+# external cell over file://, so buck2 reads exactly the revision the
+# installed binaries were built from, and [antlir2] libexec below is
+# where those binaries live. Nothing here fetches antlir from the
+# network, and building an image doesn't compile any of it.
+
+[cells]
+    root = .
+    antlir = antlir
+    prelude = prelude
+    toolchains = toolchains
+    none = none
+    gh_facebook_buck2_shims_meta = gh_facebook_buck2_shims_meta
+
+[external_cells]
+    antlir = git
+    prelude = bundled
+    gh_facebook_buck2_shims_meta = git
+
+[external_cell_antlir]
+    git_origin = file://@ANTLIR_REPO@
+    commit_hash = @ANTLIR_COMMIT@
+
+[external_cell_gh_facebook_buck2_shims_meta]
+    git_origin = file://@SHIMS_REPO@
+    commit_hash = @SHIMS_COMMIT@
+
+[cell_aliases]
+    config = prelude
+    ovr_config = prelude
+    buck = gh_facebook_buck2_shims_meta
+    fbcode = gh_facebook_buck2_shims_meta
+    fbcode_macros = gh_facebook_buck2_shims_meta
+    fbsource = gh_facebook_buck2_shims_meta
+    shim = gh_facebook_buck2_shims_meta
+
+[parser]
+    target_platform_detector_spec = target:root//...->prelude//platforms:default target:antlir//...->prelude//platforms:default target:shim//...->prelude//platforms:default
+
+[project]
+    ignore = antlir2-out, .git, .sl
+
+[buck2]
+    file_watcher = watchman
+
+[build]
+    execution_platforms = antlir//platforms:host
+
+[antlir2]
+    libexec = @ANTLIR_LIBEXEC@
+    version = @ANTLIR_VERSION@
+    # Uncomment to use your own flavors, appliances or snapshots
+    # instead of antlir's. See antlir/antlir2/bzl/config.bzl in the
+    # antlir cell for the names.
+    # centos10_flavor = root//flavor/centos10:centos10
+    # centos10_build_appliance = root//flavor/centos10:build-appliance

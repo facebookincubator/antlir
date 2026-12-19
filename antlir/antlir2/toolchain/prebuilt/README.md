@@ -18,3 +18,8 @@ builder layout: `antlir2/antlir2`, `analyze/analyze` and
 toolchain binaries change. Once an msdk package is published, the
 matching `msdk.download` in `//antlir/antlir2/facebook/msdk` provides
 the same layout from CDN and the prebuilt root can point at it.
+
+Outside fbsource the prebuilt toolchain is an installed package
+instead of an archive, and it doesn't need a modifier: a project sets
+`[antlir2] libexec` and the binary and plugin targets resolve there.
+See `packaging/README.md` at the root of the repo.
