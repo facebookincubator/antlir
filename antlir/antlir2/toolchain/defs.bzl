@@ -113,6 +113,78 @@ _FB_PLUGINS = (
 # files themselves (the source toolchain above, the msdk archive).
 ANTLIR2_PLUGIN_TARGETS = _OSS_PLUGINS + _FB_PLUGINS
 
+def _archive_root_impl(ctx: AnalysisContext) -> list[Provider]:
+    extracted = ctx.actions.declare_output("extracted", dir = True, has_content_based_path = False)
+    extract = ctx.actions.write(
+        "extract.sh",
+        cmd_args(
+            "#!/bin/bash",
+            "set -e",
+            cmd_args("mkdir", extracted.as_output(), delimiter = " \\\n"),
+            cmd_args("tar", "-xzf", ctx.attrs.archive, "-C", extracted.as_output(), delimiter = " \\\n"),
+            delimiter = "\n",
+        ),
+        is_executable = True,
+        with_inputs = True,
+        has_content_based_path = False,
+    )
+    ctx.actions.run(cmd_args(extract, hidden = [extracted.as_output()]), category = "antlir2_extract_archive")
+    return [DefaultInfo(extracted)]
+
+# Extract a toolchain archive (the layout the msdk builder produces:
+# `antlir2/antlir2`, `analyze/analyze`, `plugins/<name>.so`) to a
+# directory other rules can project binaries out of.
+antlir2_archive_root = rule(
+    impl = _archive_root_impl,
+    attrs = {
+        "archive": attrs.source(),
+    },
+)
+
+def _prebuilt_impl(ctx: AnalysisContext) -> list[Provider]:
+    root = ctx.attrs.root[DefaultInfo].default_outputs[0]
+    antlir2_bin = root.project("antlir2/antlir2")
+    analyze_bin = root.project("analyze/analyze")
+    feature_plugins = {}
+    for target in ctx.attrs.plugin_targets:
+        name = target.rsplit(":", 1)[1]
+        # Provider keys must match the layer rule's lookup form. Plugin
+        # targets are written with the `antlir//` cell alias in this
+        # file but resolve to the `fbcode//` cell in this repo.
+        key = "fbcode//" + target.removeprefix("antlir//")
+        feature_plugins[key] = FeaturePluginInfo(
+            plugin = root.project("plugins/{}.so".format(name)),
+            libs = root.project("plugins/{}.libs".format(name)),
+        )
+    antlir2 = RunInfo(args = cmd_args(antlir2_bin))
+    sub_targets = {
+        "analyze": [DefaultInfo(analyze_bin), RunInfo(args = cmd_args(analyze_bin))],
+        "antlir2": [DefaultInfo(antlir2_bin), antlir2],
+    }
+    for key, info in feature_plugins.items():
+        sub_targets["plugins/" + key] = [DefaultInfo(info.plugin, sub_targets = {"libs": [DefaultInfo(info.libs)]})]
+    return [
+        DefaultInfo(sub_targets = sub_targets),
+        antlir2,
+        Antlir2ToolchainInfo(
+            analyze_feature = RunInfo(args = cmd_args(analyze_bin)),
+            antlir2 = antlir2,
+            bundled = False,
+            feature_plugins = feature_plugins,
+        ),
+    ]
+
+# A toolchain whose binaries come from an extracted release archive
+# instead of being built from source.
+antlir2_prebuilt_toolchain = rule(
+    impl = _prebuilt_impl,
+    attrs = {
+        "plugin_targets": attrs.list(attrs.string(), default = []),
+        "root": attrs.dep(),
+    },
+    is_toolchain_rule = True,
+)
+
 def antlir2_toolchains():
     """Define the `antlir2` toolchain alias and its source-built toolchain."""
     antlir2_toolchain(
@@ -132,8 +204,29 @@ def antlir2_toolchains():
         }),
         visibility = ["PUBLIC"],
     )
-    toolchain_alias(
-        name = "antlir2",
-        actual = ":antlir2-source",
-        visibility = ["PUBLIC"],
-    )
+    if is_facebook:
+        antlir2_archive_root(
+            name = "antlir2-prebuilt-root",
+            archive = "prebuilt/antlir2.tar.gz",
+            visibility = ["PUBLIC"],
+        )
+        antlir2_prebuilt_toolchain(
+            name = "antlir2-prebuilt",
+            plugin_targets = ANTLIR2_PLUGIN_TARGETS,
+            root = ":antlir2-prebuilt-root",
+            visibility = ["PUBLIC"],
+        )
+        toolchain_alias(
+            name = "antlir2",
+            actual = select({
+                "DEFAULT": ":antlir2-source",
+                "antlir//antlir/antlir2/cfg:toolchain_source[prebuilt]": ":antlir2-prebuilt",
+            }),
+            visibility = ["PUBLIC"],
+        )
+    else:
+        toolchain_alias(
+            name = "antlir2",
+            actual = ":antlir2-source",
+            visibility = ["PUBLIC"],
+        )

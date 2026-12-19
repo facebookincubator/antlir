@@ -39,6 +39,20 @@ constraint(
     visibility = ["PUBLIC"],
 )
 
+# Where the antlir2 toolchain binaries come from: built from source
+# (the default), or from a published prebuilt archive. Select the
+# prebuilt toolchain for any build with:
+#   -m 'antlir//antlir/antlir2/cfg:toolchain_source[prebuilt]'
+constraint(
+    name = "toolchain_source",
+    default = "source",
+    values = [
+        "prebuilt",
+        "source",
+    ],
+    visibility = ["PUBLIC"],
+)
+
 constraint(
     name = "exec_mode",
     default = "prefer-local",
