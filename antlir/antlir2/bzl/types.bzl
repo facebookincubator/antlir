@@ -17,8 +17,8 @@ FeatureInfo = provider(
 
 FlavorInfo = provider(
     fields = [
-        "dnf_info",  # FlavorDnfInfo provider for dnf-based distros
         "label",  # The buck label for this flavor
+        "package_manager_info",  # FlavorPackageManagerInfo: the flavor's package manager, if it has one
     ]
 )
 
@@ -31,6 +31,41 @@ FlavorDnfInfo = provider(
         "reflink_flavor",  # Key to identify rpm2extents output for a compatible version
     ]
 )
+
+FlavorAptInfo = provider(
+    fields = [
+        "default_suite",  # Dependency providing DebSuiteInfo or DebSuiteSetInfo, as apt features take a suite
+    ]
+)
+
+# Starlark's version of a union. The flavor rule sets the field for the
+# flavor's package manager and leaves the others None, so at most one field
+# is ever set. A flavor with no package manager, like `none`, leaves them
+# all None.
+FlavorPackageManagerInfo = record(
+    dnf = field(FlavorDnfInfo | None, default = None),
+    apt = field(FlavorAptInfo | None, default = None),
+)
+
+def require_flavor_dnf_info(flavor_info: FlavorInfo | None, what: str) -> FlavorDnfInfo:
+    if flavor_info and flavor_info.package_manager_info.dnf:
+        return flavor_info.package_manager_info.dnf
+    fail(
+        "{} requires a dnf flavor, but this layer's flavor is {}".format(
+            what,
+            flavor_info.label.raw_target() if flavor_info else "not set",
+        )
+    )
+
+def require_flavor_apt_info(flavor_info: FlavorInfo | None, what: str) -> FlavorAptInfo:
+    if flavor_info and flavor_info.package_manager_info.apt:
+        return flavor_info.package_manager_info.apt
+    fail(
+        "{} requires an apt flavor, but this layer's flavor is {}".format(
+            what,
+            flavor_info.label.raw_target() if flavor_info else "not set",
+        )
+    )
 
 # defined apart so that mount_types.bzl, which this loads, can use it too
 LayerContents = _LayerContents

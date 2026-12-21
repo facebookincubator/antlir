@@ -1,11 +1,13 @@
 load("//antlir/antlir2/bzl/flavor:defs.bzl", "flavor")
+load("//antlir/bzl:internal_external.bzl", "internal_external")
 
 oncall("antlir")
 
-flavor(
+flavor.apt(
     name = "debian-trixie",
-    # TODO(T256160849) flavor should not require dnf/rpm info now that we are starting to suppport debian
-    default_dnf_repo_set = "//antlir/antlir2/flavor:empty-repo-set",
-    rpm_reflink_flavor = None,
+    default_suite = internal_external(
+        fb = "fbcode//bot_generated/antlir/snapshot/antlir/antlir2/package_managers/deb/trixie:trixie",
+        oss = "antlir//antlir/antlir2/package_managers/deb:trixie",
+    ),
     visibility = ["PUBLIC"],
 )

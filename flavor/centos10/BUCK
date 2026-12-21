@@ -3,12 +3,22 @@ load("//antlir/bzl:build_defs.bzl", "buck_genrule", "http_archive")
 load("//antlir/antlir2/bzl/image:defs.bzl", "image")
 load("//antlir/antlir2/bzl/package:defs.bzl", "package")
 load("//antlir/antlir2/bzl/image:build_appliance.bzl", "build_appliance")
+load("//antlir/antlir2/package_managers/dnf/rules:repo.bzl", "repo_set")
 
-flavor(
+repo_set(
+    name = "empty-repo-set",
+    repo_sets = [],
+    repos = [],
+    visibility = [
+        "PUBLIC",
+    ],
+)
+
+flavor.dnf(
     name = "centos10",
     # Generated RPM snapshots are unavailable in OSS; use the empty set (eval-only CI).
-    default_dnf_repo_set = "//antlir/antlir2/flavor:empty-repo-set",
-    default_dnf_versionlock = "//antlir/antlir2/package_managers/dnf/build_appliance:empty-dnf-versionlock.json",
+    default_repo_set = ":empty-repo-set",
+    default_versionlock = "//antlir/antlir2/package_managers/dnf/build_appliance:empty-dnf-versionlock.json",
     visibility = ["PUBLIC"],
 )
 

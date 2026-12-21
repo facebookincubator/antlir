@@ -10,6 +10,7 @@ load(
     "BuildApplianceInfo",  # @unused Used as type
     "FlavorInfo",  # @unused Used as type
     "LayerContents",  # @unused Used as type
+    "require_flavor_dnf_info",
 )
 load(
     "//antlir/antlir2/bzl/dnf:defs.bzl",
@@ -274,7 +275,7 @@ def plan(
     if new_repo_infos:
         repos_dir = ctx.actions.declare_output(identifier, "dnf_repos", dir = True, has_content_based_path = False)
 
-        reflink_flavor = flavor.dnf_info.reflink_flavor
+        reflink_flavor = require_flavor_dnf_info(flavor, "feature 'rpm'").reflink_flavor
 
         ctx.actions.dynamic_output_new(
             _build_final_repos(
@@ -293,7 +294,7 @@ def plan(
             identifier = identifier,
             dnf_available_repos = old_repo_infos,
             tx = tx,
-            reflink_flavor = flavor.dnf_info.reflink_flavor,
+            reflink_flavor = require_flavor_dnf_info(flavor, "feature 'rpm'").reflink_flavor,
         )
 
     plan_json = ctx.actions.declare_output(identifier, "rpm/plan.json", has_content_based_path = False)

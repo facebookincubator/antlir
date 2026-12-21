@@ -6,7 +6,9 @@
 load(
     "//antlir/antlir2/bzl:types.bzl",
     "BuildApplianceInfo",  # @unused Used as type
+    "FlavorInfo",  # @unused Used as type
     "LayerInfo",
+    "require_flavor_apt_info",
 )
 load(
     "//antlir/antlir2/features:feature_info.bzl",
@@ -16,10 +18,24 @@ load(
 )
 load("//antlir/antlir2/package_managers/deb:suite_set.bzl", "DebSuiteSetInfo", "suite_set_info")
 
-def _plan_fn(*, ctx: AnalysisContext, identifier: str, feature: feature_record | typing.Any, resolve_cmd: RunInfo, **kwargs) -> list[PlanInfo]:
+def _plan_fn(
+    *,
+    ctx: AnalysisContext,
+    identifier: str,
+    feature: feature_record | typing.Any,
+    flavor: FlavorInfo,
+    resolve_cmd: RunInfo,
+    suite: Dependency | None = None,
+    **kwargs,
+) -> list[PlanInfo]:
     # rootless is always passed by layer.bzl but not needed since we never
     # access a parent layer subvolume
     kwargs.pop("rootless", None)
+
+    # The flavor says which suite its images install from. A feature that
+    # named one overrides it, but the flavor still has to be an apt flavor.
+    apt_info = require_flavor_apt_info(flavor, "feature 'apt'")
+    suite = suite or apt_info.default_suite
 
     items = ctx.actions.declare_output(identifier, "apt/items.json", has_content_based_path = False)
     items = ctx.actions.write_json(items, feature.analysis.data.items, with_inputs = True)
@@ -30,7 +46,7 @@ def _plan_fn(*, ctx: AnalysisContext, identifier: str, feature: feature_record |
         supplements = ctx.attrs.parent_layer[LayerInfo].supplements
         parent_dpkg_status = supplements.get("apt_dpkg_status")
 
-    res = plan(ctx = ctx, identifier = identifier, items = items, resolve_cmd = resolve_cmd, parent_dpkg_status = parent_dpkg_status, **kwargs)
+    res = plan(ctx = ctx, identifier = identifier, items = items, resolve_cmd = resolve_cmd, suite = suite, parent_dpkg_status = parent_dpkg_status, **kwargs)
     return [plan_info(res)]
 
 def plan_info(res: struct) -> PlanInfo:
@@ -151,14 +167,14 @@ _download_debs = dynamic_actions(
     },
 )
 
-def apt_planner(*, plan: Dependency, resolve_cmd: RunInfo, suite: Dependency) -> Planner:
+def apt_planner(*, plan: Dependency, resolve_cmd: RunInfo, suite: Dependency | None) -> Planner:
     return Planner(
         fn = _plan_fn,
         parent_layer_contents = False,
         build_appliance = True,
         dnf = False,
         label = True,
-        flavor = False,
+        flavor = True,
         target_arch = True,
         kwargs = {
             "plan": plan,

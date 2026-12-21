@@ -4,46 +4,81 @@
 # LICENSE file in the root directory of this source tree.
 
 load("//antlir/antlir2/bzl:platform.bzl", "rule_with_default_target_platform")
-load("//antlir/antlir2/bzl:types.bzl", "FlavorDnfInfo", "FlavorInfo")
+load(
+    "//antlir/antlir2/bzl:types.bzl",
+    "FlavorAptInfo",
+    "FlavorDnfInfo",
+    "FlavorInfo",
+    "FlavorPackageManagerInfo",
+)
 # @oss-disable[end= ]: load("//antlir/antlir2/bzl/flavor/facebook:rou.bzl", fb_extract_rou = "extract_rou")
 load("//antlir/antlir2/package_managers/dnf/rules:repo.bzl", "RepoSetInfo")
 
+# A rule's attrs can't carry a union, so every package manager's attrs live
+# here as options. Only the `flavor.*` macros below instantiate this rule,
+# and each of them sets exactly the attrs its package manager needs, so the
+# implementation can trust `_package_manager` to say which ones arrived.
 _flavor_attrs = {
-    "default_dnf_excluded_rpms": attrs.list(
+    "apt_default_suite": attrs.option(
+        # a suite or a suite_set, so there's no single provider to require
+        attrs.dep(),
+        default = None,
+    ),
+    "dnf_default_excluded_rpms": attrs.list(
         attrs.string(),
         default = [],
     ),
-    "default_dnf_extra_repo_set": attrs.option(
+    "dnf_default_extra_repo_set": attrs.option(
         attrs.dep(providers = [RepoSetInfo]),
         default = None,
     ),
-    "default_dnf_repo_set": attrs.dep(providers = [RepoSetInfo]),
-    "default_dnf_versionlock": attrs.option(
+    "dnf_default_repo_set": attrs.option(
+        attrs.dep(providers = [RepoSetInfo]),
+        default = None,
+    ),
+    "dnf_default_versionlock": attrs.option(
         attrs.source(),
         default = None,
     ),
-    "rpm_reflink_flavor": attrs.option(attrs.string(), default = None),
+    "dnf_rpm_reflink_flavor": attrs.option(attrs.string(), default = None),
+    "_package_manager": attrs.enum(["apt", "dnf", "none"]),
 }
 
 def _impl(ctx: AnalysisContext) -> list[Provider]:
-    return [
-        FlavorInfo(
-            dnf_info = FlavorDnfInfo(
-                default_excluded_rpms = ctx.attrs.default_dnf_excluded_rpms,
-                default_extra_repo_set = ctx.attrs.default_dnf_extra_repo_set,
-                default_repo_set = ctx.attrs.default_dnf_repo_set,
-                default_versionlock = ctx.attrs.default_dnf_versionlock,
-                reflink_flavor = ctx.attrs.rpm_reflink_flavor,
+    sub_targets = {
+        "default_versionlock": [DefaultInfo(ctx.attrs.dnf_default_versionlock)],
+    }
+    providers = []
+    if ctx.attrs._package_manager == "dnf":
+        package_manager_info = FlavorPackageManagerInfo(
+            dnf = FlavorDnfInfo(
+                default_excluded_rpms = ctx.attrs.dnf_default_excluded_rpms,
+                default_extra_repo_set = ctx.attrs.dnf_default_extra_repo_set,
+                default_repo_set = ctx.attrs.dnf_default_repo_set,
+                default_versionlock = ctx.attrs.dnf_default_versionlock,
+                reflink_flavor = ctx.attrs.dnf_rpm_reflink_flavor,
             ),
+        )
+        # @oss-disable[end= ]: providers += fb_extract_rou(ctx.attrs.dnf_default_repo_set[RepoSetInfo])
+    elif ctx.attrs._package_manager == "apt":
+        package_manager_info = FlavorPackageManagerInfo(
+            apt = FlavorAptInfo(
+                default_suite = ctx.attrs.apt_default_suite,
+            ),
+        )
+        # For targets that need the flavor's suite by label, like a suite_set
+        # that adds a local suite to it, rather than through FlavorInfo
+        sub_targets["default_apt_suite"] = ctx.attrs.apt_default_suite.providers
+    else:
+        package_manager_info = FlavorPackageManagerInfo()
+
+    return providers + [
+        FlavorInfo(
             label = ctx.label,
+            package_manager_info = package_manager_info,
         ),
-        DefaultInfo(
-            sub_targets = {
-                "default_versionlock": [DefaultInfo(ctx.attrs.default_dnf_versionlock)],
-            }
-        ),
-    # @oss-disable[end= ]: ] + fb_extract_rou(ctx.attrs.default_dnf_repo_set[RepoSetInfo])
-    ] # @oss-enable
+        DefaultInfo(sub_targets = sub_targets),
+    ]
 
 _flavor = rule(
     impl = _impl,
@@ -52,10 +87,47 @@ _flavor = rule(
 
 _flavor_macro = rule_with_default_target_platform(_flavor)
 
-def flavor(**kwargs):
-    # TODO(T224478114) The flavor depends on the build_appliance as an exec_dep,
-    # which is mostly used in local_only=True actions, so put that in
-    # exec_compatible_with too to force it to resolve the same way (or at least
-    # to the same cpu architecture)
-    kwargs.setdefault("exec_compatible_with", ["prelude//platforms:may_run_local"])
-    return _flavor_macro(**kwargs)
+def _dnf_flavor(
+    *,
+    name: str,
+    default_repo_set: str | Select,
+    default_extra_repo_set: str | Select | None = None,
+    default_excluded_rpms: list[str] = [],
+    default_versionlock: str | None = None,
+    rpm_reflink_flavor: str | Select | None = None,
+    **kwargs,
+):
+    """A flavor whose images install rpms with dnf, from these repos."""
+    return _flavor_macro(
+        name = name,
+        dnf_default_excluded_rpms = default_excluded_rpms,
+        dnf_default_extra_repo_set = default_extra_repo_set,
+        dnf_default_repo_set = default_repo_set,
+        dnf_default_versionlock = default_versionlock,
+        dnf_rpm_reflink_flavor = rpm_reflink_flavor,
+        _package_manager = "dnf",
+        **kwargs,
+    )
+
+def _apt_flavor(*, name: str, default_suite: str | Select, **kwargs):
+    """A flavor whose images install debs with apt, from this suite.
+
+    `default_suite` is whatever `feature.apt_install` takes as `suite`:
+    a snapshot suite, or a `suite_set` to resolve across several.
+    """
+    return _flavor_macro(
+        name = name,
+        apt_default_suite = default_suite,
+        _package_manager = "apt",
+        **kwargs,
+    )
+
+def _none_flavor(*, name: str, **kwargs):
+    """A flavor with no package manager, and so no repos."""
+    return _flavor_macro(name = name, _package_manager = "none", **kwargs)
+
+flavor = struct(
+    apt = _apt_flavor,
+    dnf = _dnf_flavor,
+    none = _none_flavor,
+)

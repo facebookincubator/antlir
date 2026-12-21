@@ -27,7 +27,7 @@ load(
     "ParseTimeFeature",
     "new_feature_rule",
 )
-load("//antlir/antlir2/features/apt:apt.bzl", "DEFAULT_SUITE", "apt_rule")
+load("//antlir/antlir2/features/apt:apt.bzl", "apt_rule")
 load("//antlir/antlir2/features/rpm:rpm.bzl", "rpms_rule")
 load("//antlir/buck2/bzl:ensure_single_output.bzl", "ensure_single_output")
 load("//antlir/bzl:internal_external.bzl", "internal_external")
@@ -199,7 +199,6 @@ def install(
         uses_plugins["_apt_plugin"] = "antlir//antlir/antlir2/features/apt:apt"
         exec_deps["_apt_plan"] = "antlir//antlir/antlir2/features/apt:plan"
         exec_deps["_apt_metadata"] = "antlir//antlir/antlir2/package_managers/snapshot:metadata"
-        deps["_apt_suite"] = DEFAULT_SUITE
         distro_platform_deps["_apt_driver"] = "antlir//antlir/antlir2/features/apt:driver"
         distro_platform_deps["_apt_resolve"] = "antlir//antlir/antlir2/features/apt:resolve"
     elif transition_to_distro_platform == _transition_to_distro_platform_enum("yes-without-rpm-deps"):
@@ -718,7 +717,7 @@ def _impl(ctx: AnalysisContext) -> list[Provider] | Promise:
                 "resolve": ctx.attrs._apt_resolve,
                 "sonames_src": sonames,
                 "subjects": [],
-                "suite": ctx.attrs._apt_suite,
+                # no suite: the planner takes the flavor's default
                 "_metadata": ctx.attrs._apt_metadata,
             },
         )
@@ -802,7 +801,6 @@ install_rule = new_feature_rule(
         "_apt_plan": attrs.option(attrs.exec_dep(providers = [RunInfo]), default = None),
         "_apt_plugin": attrs.option(attrs.label(), default = None),
         "_apt_resolve": attrs.option(attrs.dep(providers = [RunInfo]), default = None),
-        "_apt_suite": attrs.option(attrs.dep(), default = None),
         "_binaries_require_repo": binaries_require_repo.optional_attr,
         "_deb_find_requires": attrs.option(attrs.exec_dep(providers = [RunInfo]), default = None),
         "_debuginfo_splitter": attrs.option(attrs.exec_dep(), default = None),

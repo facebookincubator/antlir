@@ -398,8 +398,8 @@ test_rpms(
 
 alias(
     name = "flavor-versionlock",
-    actual = select({os.select_key: os.flavor + "[default_versionlock]" for os in OSES}),
-    compatible_with = [os.select_key for os in OSES],
+    actual = select({os.select_key: os.flavor + "[default_versionlock]" for os in OSES if "dnf" in os.package_managers or "dnf5" in os.package_managers}),
+    compatible_with = [os.select_key for os in OSES if "dnf" in os.package_managers or "dnf5" in os.package_managers],
 )
 
 buck_genrule(

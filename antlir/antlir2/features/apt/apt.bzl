@@ -11,34 +11,8 @@ load(
     "feature_record",
     "new_feature_rule",
 )
-load("//antlir/bzl:internal_external.bzl", "internal_external")
 load("//antlir/bzl:structs.bzl", "structs")
 load(":plan.bzl", "apt_planner")
-
-# Outside fbsource the toolchains cell picks the suites, as it picks the
-# compilers: antlir's own are live mirrors, and a repo with pinned snapshots
-# points these at them.
-TRIXIE_SUITE = internal_external(
-    fb = "fbcode//bot_generated/antlir/snapshot/antlir/antlir2/package_managers/deb/trixie:trixie",
-    oss = "toolchains//:apt-suite-debian-trixie",
-)
-
-NOBLE_SUITE = internal_external(
-    fb = "fbcode//bot_generated/antlir/snapshot/antlir/antlir2/package_managers/deb/noble:noble",
-    oss = "toolchains//:apt-suite-ubuntu-noble",
-)
-
-STONKING_SUITE = internal_external(
-    fb = "fbcode//bot_generated/antlir/snapshot/antlir/antlir2/package_managers/deb/stonking:stonking",
-    oss = "toolchains//:apt-suite-ubuntu-stonking",
-)
-
-# The suite matching the configured OS
-DEFAULT_SUITE = select({
-    "DEFAULT": TRIXIE_SUITE,
-    "antlir//antlir/antlir2/os:ubuntu-noble": NOBLE_SUITE,
-    "antlir//antlir/antlir2/os:ubuntu-stonking": STONKING_SUITE,
-})
 
 def _source_date_epoch() -> int | None:
     # `-c antlir2.source_date_epoch=<seconds>`, the setting fixed_metadata
@@ -65,9 +39,9 @@ def _common(
             "source_date_epoch": _source_date_epoch(),
             "subjects": packages,
         },
-        deps = {
-            "suite": suite or DEFAULT_SUITE,
-        },
+        # No suite means the flavor's default, which the planner reads off
+        # FlavorAptInfo. The dep can't be present-but-None.
+        deps = {"suite": suite} if suite else {},
         distro_platform_deps = {
             "driver": "antlir//antlir/antlir2/features/apt:driver",
             "resolve": "antlir//antlir/antlir2/features/apt:resolve",
@@ -91,7 +65,7 @@ def apt_install(
     Elements in `packages` are apt package names like `"bash"` or `"systemd"`,
     or `"name=version"` to install that exact version.
 
-    `suite` overrides the default suite for the image OS, for example with a
+    `suite` overrides the flavor's default suite, for example with a
     `local_suite` of debs built by `package.deb`, or a `suite_set` to resolve
     across several suites.
 
@@ -196,18 +170,27 @@ apt_rule = new_feature_rule(
         # SOURCE_DATE_EPOCH for maintainer scripts
         "source_date_epoch": attrs.option(attrs.int(), default = None),
         "subjects": attrs.list(attrs.string()),
-        "suite": attrs.dep(),
+        "suite": attrs.option(attrs.dep(), default = None),
         "_metadata": attrs.exec_dep(providers = [RunInfo]),
     },
 )
 
 def _reduce_apt_features(left: feature_record | typing.Any, right: feature_record | typing.Any):
     # Reduced features share one planner, so the right side's suite would
-    # silently be ignored
-    left_suite = left.analysis.planner.kwargs["suite"].label
-    right_suite = right.analysis.planner.kwargs["suite"].label
+    # silently be ignored. None is the flavor's default, and this can't see
+    # the flavor, so an explicit suite never counts as agreeing with it:
+    # a layer that wants both needs one suite_set naming both.
+    left_suite = left.analysis.planner.kwargs["suite"]
+    right_suite = right.analysis.planner.kwargs["suite"]
+    left_suite = left_suite.label if left_suite else None
+    right_suite = right_suite.label if right_suite else None
     if left_suite != right_suite:
-        fail("all apt features in a layer must use the same suite, got {} and {}".format(left_suite, right_suite))
+        fail(
+            "all apt features in a layer must use the same suite, got {} and {}".format(
+                left_suite or "the flavor's default suite",
+                right_suite or "the flavor's default suite",
+            )
+        )
     f = structs.to_dict(left)
     f["analysis"] = structs.to_dict(left.analysis)
     f["analysis"]["data"] = structs.to_dict(f["analysis"]["data"])
