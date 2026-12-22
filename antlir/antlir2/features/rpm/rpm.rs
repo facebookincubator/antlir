@@ -609,6 +609,9 @@ fn run_dnf_driver(
         ))
         .working_directory(Path::new("/__antlir2__/working_directory"))
         .tmpfs(Path::new("/__antlir2__/dnf/cache"))
+        // librpm writes scriptlet temp files (eg %sysusers) to
+        // %_tmppath in the appliance, not $TMPDIR or the installroot
+        .tmpfs(Path::new("/var/tmp"))
         .tmpfs(Path::new("/var/log"))
         .tmpfs(Path::new("/dev"))
         .tmpfs(Path::new("/tmp"))

@@ -38,7 +38,7 @@ impl PackageFormat for Cpio {
             .ephemeral(false)
             .readonly()
             .tmpfs(Path::new("/__antlir2__/out"))
-            .tmpfs(Path::new("/__antlir2__/clamped"))
+            .tmpfs(Path::new("/tmp"))
             .outputs(("/__antlir2__/out/cpio", out))
             .inputs((Path::new("/__antlir2__/root"), layer))
             .inputs((
@@ -57,10 +57,11 @@ impl PackageFormat for Cpio {
             // in a copy
             Some(epoch) => (
                 format!(
-                    "/usr/bin/cp -a /__antlir2__/root/. /__antlir2__/clamped; \
-                    /usr/bin/find /__antlir2__/clamped -newermt @{epoch} \
+                    "/usr/bin/mkdir /tmp/clamped; \
+                    /usr/bin/cp -a /__antlir2__/root/. /tmp/clamped; \
+                    /usr/bin/find /tmp/clamped -newermt @{epoch} \
                         -exec /usr/bin/touch -h -d @{epoch} {{}} +; \
-                    pushd /__antlir2__/clamped"
+                    pushd /tmp/clamped"
                 ),
                 " --reproducible",
             ),

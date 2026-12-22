@@ -458,7 +458,6 @@ AutoProv: {autoprov}
         );
 
         if let Some(privkey) = &self.sign_with_private_key {
-            let rpm_path = outputs[0].path();
             let mut isol_context = IsolationContext::builder(self.build_appliance.path());
             isol_context
                 .ephemeral(false)
@@ -467,7 +466,7 @@ AutoProv: {autoprov}
                 .working_directory(Path::new("/__antlir2__/working_directory"))
                 .tmpfs(Path::new("/tmp"))
                 .inputs(("/tmp/privkey", privkey.as_path()))
-                .outputs(("/tmp/rpm", rpm_path.as_path()))
+                .outputs((Path::new("/__antlir2__/out"), output_dir.path()))
                 .tmpfs(Path::new("/dev"))
                 .inputs(Path::new("/dev/null"));
             let isol_context = isol_context.build();
@@ -483,7 +482,7 @@ AutoProv: {autoprov}
 
                 gpg --import /tmp/privkey
                 keyid="$(gpg --show-keys --with-colons /tmp/privkey | awk -F':' '$1=="fpr"{{{{print $10}}}}' | head -1)"
-                rpmsign --key-id "$keyid" {maybe_digest_algo} --addsign /tmp/rpm
+                rpmsign --key-id "$keyid" {maybe_digest_algo} --addsign /__antlir2__/out/**/*.rpm
                     "#,
                     maybe_digest_algo = self.sign_digest_algo.as_ref().map(|a| format!("--digest-algo {a}")).unwrap_or_default(),
                 ))

@@ -145,7 +145,8 @@ impl PackageFormat for Deb {
             .hostname("antlir2")
             .working_directory(Path::new("/"))
             .inputs((Path::new("/__antlir2__/root"), layer))
-            .outputs((Path::new("/__antlir2__/out.deb"), out))
+            .tmpfs(Path::new("/__antlir2__/out"))
+            .outputs((Path::new("/__antlir2__/out/out.deb"), out))
             .outputs((Path::new("/tmp"), tmp.path()))
             .tmpfs(Path::new("/dev"))
             .inputs(Path::new("/dev/null"));
@@ -176,7 +177,7 @@ impl PackageFormat for Deb {
         run_cmd(
             unshare(isol_context)?
                 .command("dpkg-deb")?
-                .args(["-Zxz", "--build", "/tmp/pkg", "/__antlir2__/out.deb"])
+                .args(["-Zxz", "--build", "/tmp/pkg", "/__antlir2__/out/out.deb"])
                 .stdout(Stdio::piped()),
         )
         .context("failed to build deb")?;

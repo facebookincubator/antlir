@@ -31,10 +31,15 @@ impl DockerArchive {
     pub(crate) fn build(&self, out: &Path) -> Result<()> {
         File::create(out).context("failed to create output file")?;
 
+        // skopeo stages blobs in /var/tmp. Use a standard dir rather
+        // than tmpfs, since the blobs can easily exhaust a ramdisk.
+        let tmp = tempfile::tempdir().context("while creating temp dir for skopeo")?;
+
         let isol_context = IsolationContext::builder(self.build_appliance.path())
             .ephemeral(false)
             .readonly()
             .tmpfs(Path::new("/__antlir2__/out"))
+            .outputs((Path::new("/var/tmp"), tmp.path()))
             .outputs(("/__antlir2__/out/docker_archive", out))
             .inputs((
                 PathBuf::from("/__antlir2__/working_directory"),
@@ -59,6 +64,8 @@ impl DockerArchive {
                 .arg("docker-archive:/__antlir2__/out/docker_archive"),
         )
         .context("Failed to convert to docker-archive")?;
+
+        tmp.close().context("while cleaning up skopeo tmpdir")?;
 
         Ok(())
     }

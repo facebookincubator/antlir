@@ -41,8 +41,8 @@ impl PackageFormat for Erofs {
     fn build(&self, out: &Path, layer: &Path) -> Result<()> {
         File::create(out).context("failed to create output file")?;
 
-        let mut binding = IsolationContext::builder(self.build_appliance.path());
-        let isol_context = binding
+        let mut isol_context = IsolationContext::builder(self.build_appliance.path());
+        isol_context
             .ephemeral(false)
             .readonly()
             .tmpfs(Path::new("/__antlir2__/out"))
@@ -53,6 +53,10 @@ impl PackageFormat for Erofs {
                 std::env::current_dir()?,
             ))
             .working_directory(Path::new("/__antlir2__/working_directory"));
+        // the internal mkfs.erofs comes from third-party, so it's
+        // linked against the fbcode platform like mkfs.btrfs is
+        #[cfg(facebook)]
+        isol_context.platform(["/usr/local/fbcode"]);
 
         // mkfs.erofs stamps the current time into the superblock unless
         // SOURCE_DATE_EPOCH is set, so without this two builds of an identical
