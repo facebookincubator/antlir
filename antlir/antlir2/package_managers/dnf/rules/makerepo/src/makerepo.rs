@@ -129,7 +129,7 @@ impl XmlFile<HashingWriter<BufWriter<File>>> {
             "other" => "otherdata",
             _ => unreachable!("only these three file names exist"),
         };
-        let mut xml = XmlWriter::new_with_indent(inner, b' ', 2);
+        let mut xml = XmlWriter::new_with_indent(inner, ' ', 2);
         let mut start = BytesStart::new(element);
         match basename {
             "primary" => {
@@ -292,7 +292,7 @@ fn main() -> Result<()> {
         File::create(args.out.join("repomd.xml")).context("while creating repomd.xml")?,
     );
     inner.write_all(b"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")?;
-    let mut repomd = XmlWriter::new_with_indent(inner, b' ', 2);
+    let mut repomd = XmlWriter::new_with_indent(inner, ' ', 2);
     repomd
         .create_element("repomd")
         .with_attribute(("xmlns", "http://linux.duke.edu/metadata/repo"))
