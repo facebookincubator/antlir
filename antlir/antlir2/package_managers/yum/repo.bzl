@@ -117,11 +117,13 @@ def _repo_impl(ctx: AnalysisContext) -> list[Provider]:
     )
     alias_subtargets = {name + ".rpm": [DefaultInfo(out)] for name, out in alias_outputs.items()}
 
-    # Members expose every package in the repo by `{name}_{version}_{arch}`.
-    # This analysis only sees one arch's baseurl, so members for other repo
-    # arches are filtered out (the `members` attr itself still carries the
-    # global list so snapshots round-trip identically). Snapshotted repos
-    # may instead carry `members_compressed`, expanded for this arch here.
+    # Members are the packages this arch's repodata actually listed,
+    # which isn't something the arch at the end of a NEVRA can tell us:
+    # x86_64 indexes carry i686 multilib, and a shared vendor index
+    # lists everything for everyone. The snapshotter records that
+    # observed membership, as a plain list plus a select and as
+    # membership letters in `members_compressed`, so this analysis
+    # never has to guess.
     member_nevras = list(ctx.attrs.members) + expand_members(
         ctx.attrs.members_compressed,
         arch_names = ["noarch", "x86_64", "aarch64"],
@@ -229,13 +231,13 @@ _repo = rule(
         "members": attrs.list(
             attrs.string(),
             default = [],
-            doc = "`{name}_{version}_{arch}` identifiers of every package in the repo. The snapshot binary emits this; the rule downloads all applicable members (checksums from primary.xml, via packages.json) and exposes them as `packages` subtargets and in `YumRepoInfo`. Only members for the current analysis arch are materialized.",
+            doc = "Packages no compressed membership letter names exactly, as full `{name}_{version}_{arch}` NEVRAs: what every repo listed, plus a select for the rest. The snapshot binary emits this from the repodata it read, never from the arch in a NEVRA, and the rule downloads the members this analysis resolved to (checksums from primary.xml, via packages.json) as `packages` subtargets and in `YumRepoInfo`.",
         ),
         "members_compressed": attrs.dict(
             attrs.string(),
             attrs.list(attrs.string()),
             default = {},
-            doc = "Compressed form of `members` emitted by the snapshot binary for multi-arch repos (see `expand_members` in `//antlir/antlir2/package_managers/snapshot:members.bzl`). Expanded in the rule impl for the current arch and merged with `members`.",
+            doc = "Members whose observed repodata membership a letter names exactly, emitted by the snapshot binary (see `expand_members` in `//antlir/antlir2/package_managers/snapshot:members.bzl`). Expanded here to what this arch's repodata listed and merged with `members`.",
         ),
         "package_aliases_subtargets": attrs.list(attrs.string(), default = [], doc = "List of package names to expose as `package_aliases_subtargets`"),
         "package_subtargets": attrs.list(attrs.string(), default = [], doc = "Deprecated alias for `package_aliases_subtargets`"),

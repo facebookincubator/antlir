@@ -131,6 +131,11 @@ struct TargetConfig {
     packages_baseurl: Option<String>,
     #[serde(default)]
     packages_indexes: Vec<PathBuf>,
+    /// The same deb indexes, grouped by the architecture whose
+    /// repodata each one is. Membership comes from here; the flat
+    /// list above is only for uploading blobs.
+    #[serde(default)]
+    packages_indexes_by_arch: BTreeMap<String, Vec<PathBuf>>,
     #[serde(default)]
     architectures: Vec<String>,
     #[serde(default)]
@@ -364,24 +369,22 @@ impl Snapshot {
                         arch_results.push(ar);
                         overall_pb.inc(1);
                     }
-                    let index_paths: Vec<(Option<String>, PathBuf)> = target
+                    let index_paths: Vec<(String, PathBuf)> = target
                         .arches
                         .iter()
                         .flat_map(|a| {
                             a.packages_indexes
                                 .iter()
                                 .cloned()
-                                .map(move |path| (Some(a.arch.clone()), path))
+                                .map(move |path| (a.arch.clone(), path))
                         })
                         .collect();
                     let dropped: std::collections::BTreeSet<String> = arch_results
                         .iter()
                         .flat_map(|r| r.dropped.iter().cloned())
                         .collect();
-                    let (members, member_repo_arches) =
-                        read_member_nevras(&project_root, &index_paths, &dropped).await?;
-                    let dt =
-                        generate_yum_target(target, &arch_results, members, member_repo_arches)?;
+                    let members = read_member_nevras(&project_root, &index_paths, &dropped).await?;
+                    let dt = generate_yum_target(target, &arch_results, members)?;
                     described.push(dt);
                 }
                 RepoKind::Deb => {
@@ -391,22 +394,21 @@ impl Snapshot {
                     let deb_result =
                         snapshot_deb_target(target, &project_root, fb, self.concurrency).await?;
                     suite_pb.finish_with_message(format!("Snapshotted {}", target.target_name));
-                    let (mut members, member_repo_arches) = read_member_nevras(
-                        &project_root,
-                        &target
-                            .packages_indexes
-                            .iter()
-                            .cloned()
-                            .map(|path| (None, path))
-                            .collect::<Vec<_>>(),
-                        &deb_result.dropped,
-                    )
-                    .await?;
+                    let index_paths: Vec<(String, PathBuf)> = target
+                        .packages_indexes_by_arch
+                        .iter()
+                        .flat_map(|(arch, paths)| {
+                            paths.iter().cloned().map(move |path| (arch.clone(), path))
+                        })
+                        .collect();
+                    let mut members =
+                        read_member_nevras(&project_root, &index_paths, &deb_result.dropped)
+                            .await?;
                     if let Some(allowlist) = &target.members_allowlist {
                         let allowlist = read_allowlist(&project_root, allowlist)?;
                         members.retain(|nevra, _| allowlist.contains(nevra));
                     }
-                    let dt = generate_deb_target(target, &deb_result, members, member_repo_arches)?;
+                    let dt = generate_deb_target(target, &deb_result, members)?;
                     described.push(dt);
                     overall_pb.inc(1);
                 }
@@ -787,23 +789,24 @@ async fn read_all_entries(project_root: &Path, paths: &[PathBuf]) -> Result<Vec<
     Ok(per_index.into_iter().flatten().collect())
 }
 
-/// Read every packages index and return member NEVRAs mapped to their
-/// architecture (from [`Package::architecture`], never parsed back out
-/// of the NEVRA string) for the generated `members` attr (see
-/// [`Package::nevra`] – the Starlark rule side recomputes the same
-/// strings to map members back to files).
+/// Read every packages index and record, for each package, the
+/// repository architectures whose repodata actually listed it.
+///
+/// The NEVRA is the package's name and nothing more here. Its final
+/// arch suffix doesn't say where the package belongs -- x86 repodata
+/// lists i686 and stray arm builds, and a shared vendor index lists
+/// everything for everyone -- so the snapshotter doesn't keep it as a
+/// separate fact to reason from later. Membership is the observation,
+/// and it's what the generated target encodes.
 async fn read_member_nevras(
     project_root: &Path,
-    paths: &[(Option<String>, PathBuf)],
+    paths: &[(String, PathBuf)],
     exclude: &std::collections::BTreeSet<String>,
-) -> Result<(
-    BTreeMap<String, String>,
-    BTreeMap<String, std::collections::BTreeSet<String>>,
-)> {
+) -> Result<super::buck_target::Members> {
     let project_root_owned = project_root.to_owned();
     let paths_owned = paths.to_owned();
     let exclude = exclude.clone();
-    tokio::task::spawn_blocking(move || -> Result<(BTreeMap<String, String>, BTreeMap<String, std::collections::BTreeSet<String>>)> {
+    tokio::task::spawn_blocking(move || -> Result<super::buck_target::Members> {
         use cap_std::fs::Dir;
         let dir = Dir::open_ambient_dir(&project_root_owned, cap_std::ambient_authority())
             .with_context(|| {
@@ -812,8 +815,7 @@ async fn read_member_nevras(
                     project_root_owned.display()
                 )
             })?;
-        let mut members = BTreeMap::new();
-        let mut repo_arches: BTreeMap<String, std::collections::BTreeSet<String>> = BTreeMap::new();
+        let mut members = super::buck_target::Members::new();
         for (repo_arch, rel) in &paths_owned {
             let contents = dir
                 .read_to_string(rel)
@@ -824,14 +826,13 @@ async fn read_member_nevras(
                 if exclude.contains(&pkg.filename) {
                     continue;
                 }
-                let nevra = pkg.nevra();
-                members.insert(nevra.clone(), pkg.architecture.clone());
-                if let Some(repo_arch) = repo_arch {
-                    repo_arches.entry(nevra).or_default().insert(repo_arch.clone());
-                }
+                members
+                    .entry(pkg.nevra())
+                    .or_default()
+                    .insert(repo_arch.clone());
             }
         }
-        Ok((members, repo_arches))
+        Ok(members)
     })
     .await
     .context("spawn_blocking failed")?
@@ -951,8 +952,7 @@ fn unchanged_targets(config: &SnapshotConfig, project_root: &Path) -> BTreeSet<S
 fn generate_yum_target(
     target: &TargetConfig,
     arch_results: &[ArchResult],
-    members: BTreeMap<String, String>,
-    member_repo_arches: BTreeMap<String, std::collections::BTreeSet<String>>,
+    members: super::buck_target::Members,
 ) -> Result<DescribedTarget> {
     if arch_results.is_empty() {
         bail!("no architectures found for target {}", target.target_name);
@@ -985,7 +985,6 @@ fn generate_yum_target(
         arches: arch_names,
         baseurl,
         members,
-        member_repo_arches,
         package_aliases_subtargets,
         repomd_checksums,
         snapshot_source,
@@ -1003,8 +1002,7 @@ fn generate_yum_target(
 fn generate_deb_target(
     target: &TargetConfig,
     result: &DebResult,
-    members: BTreeMap<String, String>,
-    member_repo_arches: BTreeMap<String, std::collections::BTreeSet<String>>,
+    members: super::buck_target::Members,
 ) -> Result<DescribedTarget> {
     let tree_base_url = target
         .snapshot_settings
@@ -1028,7 +1026,6 @@ fn generate_deb_target(
         distribution,
         inrelease_checksums: result.inrelease_checksums.clone(),
         members,
-        member_repo_arches,
         package_aliases_subtargets,
         snapshot_source,
         snapshot_settings,

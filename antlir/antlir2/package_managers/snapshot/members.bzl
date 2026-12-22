@@ -16,26 +16,32 @@ def expand_members(
     `groups` maps a shared stem prefix (e.g.
     `asterisk-core-sounds-en-`, `wobble_0:` for every version of one
     package, or `""` for ungrouped stems) to one
-    `{rest}|{arches}` entry per stem, where the full stem is
-    `prefix + rest` and `arches` names the arches the stem exists for
-    with the letters `a` (arch-independent), `x` (x86) and `r` (arm)
-    in that order, referring to the `arch_names` spellings.
+    `{rest}|{membership}` entry per stem, where the full stem is
+    `prefix + rest` and each letter records the repodata one package
+    under that stem was actually observed in. `a` is an
+    arch-independent package both binary repos listed, `b` and `c`
+    are one only the x86 or only the arm repo listed, and `x` and `r`
+    are a package only the x86 or only the arm repo listed under that
+    repo's own suffix. Nothing here infers membership from the arch
+    at the end of a NEVRA; the suffix only rebuilds the package's
+    name, and packages no letter names exactly stay in the plain
+    `members` list instead.
 
-    Only NEVRAs for the arch-independent spelling and for
-    `current_arch` are returned, mirroring what the plain `members`
-    list plus `select()` resolved to. `current_arch` is the binary
-    arch spelling for the current platform (e.g. `amd64`), or the
-    empty string when the platform matches neither binary arch.
+    `arch_names` gives that arch-independent suffix and the two
+    repository architectures. This returns the packages
+    `current_arch`'s repodata listed, mirroring what the plain
+    `members` list plus `select()` resolved to, and a platform
+    matching neither repo still sees what both of them listed.
     """
     out: list[str] = []
     for prefix, entries in groups.items():
         for entry in entries:
-            rest, arches = entry.split("|")
+            rest, membership = entry.split("|")
             stem = prefix + rest
-            if "a" in arches or ("b" in arches and current_arch == arch_names[1]) or ("c" in arches and current_arch == arch_names[2]):
+            if "a" in membership or ("b" in membership and current_arch == arch_names[1]) or ("c" in membership and current_arch == arch_names[2]):
                 out.append(stem + "_" + arch_names[0])
-            if "x" in arches and current_arch == arch_names[1]:
+            if "x" in membership and current_arch == arch_names[1]:
                 out.append(stem + "_" + arch_names[1])
-            if "r" in arches and current_arch == arch_names[2]:
+            if "r" in membership and current_arch == arch_names[2]:
                 out.append(stem + "_" + arch_names[2])
     return out

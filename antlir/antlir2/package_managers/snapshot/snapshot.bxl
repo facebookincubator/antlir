@@ -231,6 +231,15 @@ def _prepare_impl(ctx: bxl.Context):
             deb_info = providers[DebSuiteInfo]
             components = sorted({c.name: True for c in deb_info.components}.keys())
 
+            # Which index belongs to which architecture, so the
+            # snapshotter can record the repodata each package was
+            # actually observed in. The flat `packages_indexes` below
+            # is for uploading blobs, where that distinction doesn't
+            # matter.
+            packages_indexes_by_arch = {}
+            for c in deb_info.components:
+                packages_indexes_by_arch.setdefault(c.arch, []).append(c.packages_json)
+
             # Cheap unchanged check: read only the previous target's
             # entrypoint checksums from its provider - never build its
             # metadata tree. With --rewrite-unchanged, skip even that.
@@ -255,6 +264,7 @@ def _prepare_impl(ctx: bxl.Context):
                 "package_subtargets": snapshottable.package_subtargets,
                 "packages_baseurl": snapshottable.packages_baseurl,
                 "packages_indexes": snapshottable.packages_indexes,
+                "packages_indexes_by_arch": packages_indexes_by_arch,
                 "previous_inrelease_checksums": previous_inrelease_checksums,
                 "snapshot_settings": settings,
                 "source_label": str(target_label),

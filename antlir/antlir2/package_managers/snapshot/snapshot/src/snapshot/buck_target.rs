@@ -83,6 +83,19 @@ impl<'de> serde_with::DeserializeAs<'de, SnapshotSettings> for SnapshotSettingsA
         })
     }
 }
+/// Every package a snapshot kept, mapped to the repository
+/// architectures whose repodata actually listed it.
+///
+/// That observed membership is the only thing the snapshotter knows
+/// about where a package belongs, and it's all the rendering below
+/// consults. The arch spelled at the end of a NEVRA is just part of
+/// the package's name: an x86_64 index carries i686 multilib and stray
+/// arm builds, a vendor can publish one shared index for both arches,
+/// and a noarch package needn't be in every index at all. Nothing here
+/// infers availability from that suffix, because repodata already
+/// answered the question when the snapshotter read it.
+pub type Members = BTreeMap<String, BTreeSet<String>>;
+
 /// A `repo()` target from `//antlir/antlir2/package_managers/yum:repo.bzl`
 /// rendered via `buck_targets`.
 #[serde_as]
@@ -99,12 +112,7 @@ pub struct YumRepo {
     /// when `compress_members` applies, else `members_starlark`), so
     /// serde skips it.
     #[serde(default, skip_serializing)]
-    pub members: BTreeMap<String, String>,
-    /// Repository arches whose repodata contained each member. A
-    /// noarch package can appear in only one arch's repo, so package
-    /// arch alone can't say where the rule may declare it.
-    #[serde(default, skip_serializing)]
-    pub member_repo_arches: BTreeMap<String, BTreeSet<String>>,
+    pub members: Members,
     /// Package names exposed as individually-buildable
     /// `package_aliases_subtargets` (resolved by name, first match wins).
     #[serde(
@@ -130,28 +138,27 @@ pub struct YumRepo {
     pub attrs: BTreeMap<String, serde_json::Value>,
 }
 
-/// Architectures whose packages are identical modulo the arch suffix.
-/// Members with one of these arches are arch-independent and always
-/// belong in the plain list (as full NEVRAs).
-const ARCH_INDEPENDENT: [&str; 3] = ["all", "any", "noarch"];
-
-/// Canonical arch spellings for one package manager, in mask-bit order
-/// (see `compress_members`): arch-independent, x86, arm. The Starlark
-/// rule impls expand compressed members with the same spellings.
+/// The repository architectures compressed membership letters can
+/// name for one package manager (see `compress_members`), plus the
+/// NEVRA suffix its arch-independent packages carry. The suffix is
+/// here only so the decoder can rebuild a package's name; where that
+/// package belongs comes from the repodata that listed it, and the
+/// Starlark rule impls expand compressed members with these same
+/// spellings.
 struct MemberArchNames {
-    independent: &'static str,
+    independent_suffix: &'static str,
     x86: &'static str,
     arm: &'static str,
 }
 
 const DEB_ARCH_NAMES: MemberArchNames = MemberArchNames {
-    independent: "all",
+    independent_suffix: "all",
     x86: "amd64",
     arm: "arm64",
 };
 
 const YUM_ARCH_NAMES: MemberArchNames = MemberArchNames {
-    independent: "noarch",
+    independent_suffix: "noarch",
     x86: "x86_64",
     arm: "aarch64",
 };
@@ -174,21 +181,27 @@ fn cpu_constraint(arch: &str) -> Option<Label> {
 #[derive(Debug, PartialEq, Eq)]
 struct CompressedMembers {
     groups: BTreeMap<String, Vec<String>>,
-    /// Full NEVRAs the letters can't name, which stay in the plain
-    /// `members` list the rules merge with the compressed form.
-    plain: BTreeMap<String, String>,
+    /// Members whose observed membership the letters can't name
+    /// exactly, which stay in the plain `members` list the rules
+    /// merge with the compressed form.
+    plain: Members,
 }
 
 /// Group member stems by shared name prefix, or `None` when no member
 /// can be represented this way (the caller then falls back to the
 /// plain `members` list).
 ///
-/// A *stem* is a NEVRA without its `_{arch}` suffix. The result maps a
-/// shared prefix to the stem remainders under it, one entry per stem
-/// as `{rest}|{arches}`, where `arches` names the arches the stem
-/// exists for using the letters `a` (arch-independent), `x` (x86) and
-/// `r` (arm) in that order -- e.g. `us_1.0-1|a` or `dev_2.0-1|xr`. A
-/// stem present for both binary arches is stored once.
+/// A *stem* is a NEVRA without its final arch suffix. The result maps
+/// a shared prefix to the stem remainders under it, one entry per
+/// stem as `{rest}|{membership}`, where each letter records the
+/// repodata one package under that stem was actually observed in:
+/// `a` for an arch-independent package listed by both binary repos,
+/// `b` and `c` for one listed only by the x86 or only by the arm
+/// repo, and `x` and `r` for a package listed only by the x86 or
+/// only by the arm repo under that repo's own suffix -- e.g.
+/// `us_1.0-1|a` or `dev_2.0-1|xr`. The suffix only tells the decoder
+/// how to rebuild the name. Membership decides whether a letter can
+/// name the package at all, and which letter it gets.
 ///
 /// Prefixes are discovered, not hardcoded: every `-`-terminated
 /// prefix of a package name, the whole name, and the name plus its
@@ -206,49 +219,57 @@ struct CompressedMembers {
 /// `//antlir/antlir2/package_managers/snapshot:members.bzl`; keep the
 /// two in sync.
 ///
-/// Compression applies to every member it can represent (any
-/// combination of the canonical arches, single-arch included);
+/// Compression applies to every member whose observed membership a
+/// letter names exactly, single-repo snapshots included;
 /// `render_target` only picks it when it renders smaller than the
-/// plain list, so tiny member sets keep the plain form. A member that
-/// cannot be represented -- a stray i386 package in an x86_64 repo, a
-/// separator in a stem -- stays plain on its own. Rejecting the whole
-/// repo for a handful of those once left tens of thousands of members
-/// uncompressed.
-fn compress_members(
-    members: &BTreeMap<String, String>,
-    member_repo_arches: &BTreeMap<String, BTreeSet<String>>,
-    arch_names: &MemberArchNames,
-) -> Option<CompressedMembers> {
+/// plain list, so tiny member sets keep the plain form. Everything
+/// else stays plain on its own, where [`members_starlark`] selects it
+/// by that same membership: i686 multilib in an x86_64 repo, a shared
+/// vendor index listing both arches' packages and `src` for everyone,
+/// a stray arm build in x86 repodata, or simply a separator in a
+/// stem. Approximating any of those with a nearby letter would
+/// declare the package somewhere its repodata never put it, or drop
+/// somewhere it did. Rejecting the whole repo for a handful of them
+/// once left tens of thousands of members uncompressed.
+fn compress_members(members: &Members, arch_names: &MemberArchNames) -> Option<CompressedMembers> {
+    // Every membership a letter can name, with the NEVRA suffix that
+    // letter rebuilds. Matching is exact on purpose: a package both
+    // indexes list under the x86 suffix isn't an `x` with some extra
+    // membership ignored, it's a plain member.
+    let observed = |arches: &[&str]| arches.iter().map(|arch| arch.to_string()).collect();
+    let letters: [(&str, BTreeSet<String>, u8); 5] = [
+        (
+            arch_names.independent_suffix,
+            observed(&[arch_names.x86, arch_names.arm]),
+            1,
+        ),
+        (
+            arch_names.independent_suffix,
+            observed(&[arch_names.x86]),
+            8,
+        ),
+        (
+            arch_names.independent_suffix,
+            observed(&[arch_names.arm]),
+            16,
+        ),
+        (arch_names.x86, observed(&[arch_names.x86]), 2),
+        (arch_names.arm, observed(&[arch_names.arm]), 4),
+    ];
     let mut stem_masks: BTreeMap<String, u8> = BTreeMap::new();
-    let mut plain: BTreeMap<String, String> = BTreeMap::new();
-    for (nevra, arch) in members {
-        let bit = if arch == arch_names.independent {
-            match member_repo_arches.get(nevra) {
-                Some(repo_arches)
-                    if repo_arches.len() == 1 && repo_arches.contains(arch_names.x86) =>
-                {
-                    8
-                }
-                Some(repo_arches)
-                    if repo_arches.len() == 1 && repo_arches.contains(arch_names.arm) =>
-                {
-                    16
-                }
-                _ => 1,
+    let mut plain = Members::new();
+    for (nevra, observed_in) in members {
+        let compressible = letters.iter().find_map(|(suffix, membership, bit)| {
+            if observed_in != membership {
+                return None;
             }
-        } else if arch == arch_names.x86 {
-            2
-        } else if arch == arch_names.arm {
-            4
-        } else {
-            plain.insert(nevra.clone(), arch.clone());
-            continue;
-        };
-        let Some(stem) = nevra
-            .strip_suffix(&format!("_{arch}"))
-            .filter(|stem| stem.is_ascii() && !stem.contains('|'))
-        else {
-            plain.insert(nevra.clone(), arch.clone());
+            nevra
+                .strip_suffix(&format!("_{suffix}"))
+                .filter(|stem| stem.is_ascii() && !stem.contains('|'))
+                .map(|stem| (stem, *bit))
+        });
+        let Some((stem, bit)) = compressible else {
+            plain.insert(nevra.clone(), observed_in.clone());
             continue;
         };
         *stem_masks.entry(stem.to_owned()).or_default() |= bit;
@@ -314,7 +335,7 @@ fn compress_members(
     let mut groups: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (stem, prefix) in assigned {
         let mask = stem_masks[stem];
-        let arches: String = [(1, 'a'), (8, 'b'), (16, 'c'), (2, 'x'), (4, 'r')]
+        let membership: String = [(1, 'a'), (8, 'b'), (16, 'c'), (2, 'x'), (4, 'r')]
             .into_iter()
             .filter(|(bit, _)| mask & bit != 0)
             .map(|(_, c)| c)
@@ -322,7 +343,7 @@ fn compress_members(
         groups
             .entry(prefix.to_owned())
             .or_default()
-            .push(format!("{}|{arches}", &stem[prefix.len()..]));
+            .push(format!("{}|{membership}", &stem[prefix.len()..]));
     }
     Some(CompressedMembers { groups, plain })
 }
@@ -370,11 +391,10 @@ fn stem_prefixes(stem: &str) -> Vec<&str> {
 /// from [`compress_members`]), or `None` to fall back to the plain
 /// `members` list.
 fn members_compressed_starlark(
-    members: &BTreeMap<String, String>,
-    member_repo_arches: &BTreeMap<String, BTreeSet<String>>,
+    members: &Members,
     arch_names: &MemberArchNames,
-) -> Result<Option<(String, BTreeMap<String, String>)>, buck_targets::Error> {
-    let Some(compressed) = compress_members(members, member_repo_arches, arch_names) else {
+) -> Result<Option<(String, Members)>, buck_targets::Error> {
+    let Some(compressed) = compress_members(members, arch_names) else {
         return Ok(None);
     };
     Ok(Some((
@@ -385,16 +405,23 @@ fn members_compressed_starlark(
     )))
 }
 
-/// Render the `members` attr value as `[...] + select({...})`:
-/// arch-independent members (e.g. `_all`, `_noarch`) form the plain
-/// list, and every binary-arch member goes into a `select()` branch
-/// for its `ovr_config//cpu` constraint as a full NEVRA. All grouping
-/// decisions are made here; the Starlark rules consume the resolved
-/// list verbatim. Falls back to a plain list when a select is
-/// impossible (single-arch repos, unknown arches).
+/// Render the `members` attr value as `[...] + select({...})`, with
+/// full NEVRAs throughout and observed repodata membership deciding
+/// every branch. A package every repo listed stays unconditional, and
+/// the rest go into exactly the `ovr_config//cpu` branches whose
+/// repodata listed them. All grouping decisions are made here; the
+/// Starlark rules consume the resolved list verbatim.
+///
+/// `repo_arches` is every architecture the target publishes, not just
+/// the ones these members happened to appear in. This also renders
+/// the plain leftovers of a compressed repo, and leftovers that all
+/// came from one of two indexes still need a select, as does a repo
+/// whose other index listed nothing at all. A select only becomes
+/// impossible when there's one repo to begin with, or when a repo
+/// architecture has no cpu constraint to select on.
 fn members_starlark(
-    members: &BTreeMap<String, String>,
-    member_repo_arches: &BTreeMap<String, BTreeSet<String>>,
+    members: &Members,
+    repo_arches: &[String],
 ) -> Result<Option<String>, buck_targets::Error> {
     if members.is_empty() {
         return Ok(None);
@@ -404,47 +431,37 @@ fn members_starlark(
             .trim_end()
             .to_owned())
     };
-    let binary_arches: BTreeSet<&str> = members
-        .values()
-        .map(|a| a.as_str())
-        .filter(|a| !ARCH_INDEPENDENT.contains(a))
-        .chain(member_repo_arches.values().flatten().map(|a| a.as_str()))
-        .collect();
-    if binary_arches.len() < 2 || binary_arches.iter().any(|a| cpu_constraint(a).is_none()) {
+    let every_repo: BTreeSet<String> = repo_arches.iter().cloned().collect();
+    if every_repo.len() < 2
+        || every_repo
+            .iter()
+            .chain(members.values().flatten())
+            .any(|arch| cpu_constraint(arch).is_none())
+    {
         return Ok(Some(render_list(&members.keys().cloned().collect())?));
     }
-
-    let mut independent: BTreeSet<String> = BTreeSet::new();
-    let mut by_arch: BTreeMap<Label, Vec<String>> = BTreeMap::new();
-    for (nevra, arch) in members {
-        if ARCH_INDEPENDENT.contains(&arch.as_str())
-            && member_repo_arches.get(nevra).is_none_or(|a| a.len() != 1)
-        {
-            independent.insert(nevra.clone());
-        } else if ARCH_INDEPENDENT.contains(&arch.as_str()) {
-            let repo_arch = member_repo_arches[nevra]
-                .iter()
-                .next()
-                .expect("one repo arch");
-            by_arch
-                .entry(cpu_constraint(repo_arch).expect("checked above"))
-                .or_default()
-                .push(nevra.clone());
+    let mut everywhere: BTreeSet<String> = BTreeSet::new();
+    let mut by_repo: BTreeMap<Label, Vec<String>> = BTreeMap::new();
+    for (nevra, observed_in) in members {
+        if observed_in == &every_repo {
+            everywhere.insert(nevra.clone());
         } else {
-            by_arch
-                .entry(cpu_constraint(arch).expect("checked above"))
-                .or_default()
-                .push(nevra.clone());
+            for repo_arch in observed_in {
+                by_repo
+                    .entry(cpu_constraint(repo_arch).expect("checked above"))
+                    .or_default()
+                    .push(nevra.clone());
+            }
         }
     }
 
     let mut parts: Vec<String> = Vec::new();
-    if !independent.is_empty() {
-        parts.push(render_list(&independent)?);
+    if !everywhere.is_empty() {
+        parts.push(render_list(&everywhere)?);
     }
-    if !by_arch.is_empty() {
+    if !by_repo.is_empty() {
         let select = Select::Other {
-            by_constraint: by_arch,
+            by_constraint: by_repo,
             default: Some(Box::new(Vec::new())),
         };
         parts.push(
@@ -495,8 +512,8 @@ fn attrs_starlark(
 /// in after the members attr.
 fn render_target<T: Serialize>(
     target: &T,
-    members: &BTreeMap<String, String>,
-    member_repo_arches: &BTreeMap<String, BTreeSet<String>>,
+    members: &Members,
+    repo_arches: &[String],
     arch_names: &MemberArchNames,
     attrs: &BTreeMap<String, serde_json::Value>,
 ) -> Result<String, buck_targets::Error> {
@@ -508,14 +525,14 @@ fn render_target<T: Serialize>(
     let members_attrs: Vec<(&str, String)> = if members.is_empty() {
         Vec::new()
     } else {
-        let plain = members_starlark(members, member_repo_arches)?;
+        let plain = members_starlark(members, repo_arches)?;
         // The compressed form brings its unrepresentable members along
         // as a plain list, so the size comparison has to count both.
-        let compressed = members_compressed_starlark(members, member_repo_arches, arch_names)?
+        let compressed = members_compressed_starlark(members, arch_names)?
             .map(
                 |(groups, leftover)| -> Result<Vec<(&str, String)>, buck_targets::Error> {
                     let mut attrs = Vec::new();
-                    if let Some(plain) = members_starlark(&leftover, member_repo_arches)? {
+                    if let Some(plain) = members_starlark(&leftover, repo_arches)? {
                         attrs.push(("members", plain));
                     }
                     attrs.push(("members_compressed", groups));
@@ -554,7 +571,7 @@ impl buck_targets::ToStarlark for YumRepo {
         render_target(
             self,
             &self.members,
-            &self.member_repo_arches,
+            &self.arches,
             &YUM_ARCH_NAMES,
             &self.attrs,
         )
@@ -600,12 +617,7 @@ pub struct DebSuite {
     /// when `compress_members` applies, else `members_starlark`), so
     /// serde skips it.
     #[serde(default, skip_serializing)]
-    pub members: BTreeMap<String, String>,
-    /// Repository arches whose repodata contained each member. A
-    /// noarch package can appear in only one arch's repo, so package
-    /// arch alone can't say where the rule may declare it.
-    #[serde(default, skip_serializing)]
-    pub member_repo_arches: BTreeMap<String, BTreeSet<String>>,
+    pub members: Members,
     #[serde(
         default,
         skip_serializing_if = "BTreeSet::is_empty",
@@ -633,7 +645,7 @@ impl buck_targets::ToStarlark for DebSuite {
         render_target(
             self,
             &self.members,
-            &self.member_repo_arches,
+            &self.architectures,
             &DEB_ARCH_NAMES,
             &self.attrs,
         )
@@ -840,30 +852,37 @@ mod tests {
         }
     }
 
+    /// The repository architectures whose repodata listed a package.
+    fn observed_in(arches: &[&str]) -> BTreeSet<String> {
+        arches.iter().map(|arch| arch.to_string()).collect()
+    }
+
     /// Reference decoder mirroring `expand_members` in
     /// `//antlir/antlir2/package_managers/snapshot:members.bzl`:
-    /// reconstruct the NEVRAs visible for `current_arch` (the empty
-    /// string models a platform matching neither binary arch).
+    /// reconstruct the NEVRAs that repo's repodata listed (the empty
+    /// string models a platform matching neither binary arch, which
+    /// still sees the packages both repos listed).
     fn expand_for_test(
         groups: &BTreeMap<String, Vec<String>>,
         arch_names: &MemberArchNames,
         current_arch: &str,
     ) -> BTreeSet<String> {
         let spellings = [
-            (arch_names.independent, 'a'),
+            (arch_names.independent_suffix, 'a'),
             (arch_names.x86, 'x'),
             (arch_names.arm, 'r'),
         ];
         let mut out = BTreeSet::new();
         for (prefix, entries) in groups {
             for entry in entries {
-                let (rest, arches) = entry.split_once('|').expect("entry has arch letters");
+                let (rest, membership) =
+                    entry.split_once('|').expect("entry has membership letters");
                 let stem = format!("{prefix}{rest}");
                 for (spelling, letter) in spellings {
-                    if (arches.contains(letter) && (letter == 'a' || spelling == current_arch))
+                    if (membership.contains(letter) && (letter == 'a' || spelling == current_arch))
                         || (letter == 'a'
-                            && ((arches.contains('b') && current_arch == arch_names.x86)
-                                || (arches.contains('c') && current_arch == arch_names.arm)))
+                            && ((membership.contains('b') && current_arch == arch_names.x86)
+                                || (membership.contains('c') && current_arch == arch_names.arm)))
                     {
                         out.insert(format!("{stem}_{spelling}"));
                     }
@@ -883,7 +902,6 @@ mod tests {
             arches: vec!["x86_64".to_owned(), "aarch64".to_owned()],
             baseurl: "https://example.com/{arch}/".to_owned(),
             members: BTreeMap::new(),
-            member_repo_arches: BTreeMap::new(),
             package_aliases_subtargets: BTreeSet::new(),
             repomd_checksums: RepomdChecksums::Single(cs),
             snapshot_source: None,
@@ -954,7 +972,6 @@ mod tests {
             arches: vec!["x86_64".to_owned()],
             baseurl: "https://example.com/{arch}/".to_owned(),
             members: BTreeMap::new(),
-            member_repo_arches: BTreeMap::new(),
             package_aliases_subtargets: BTreeSet::new(),
             repomd_checksums: RepomdChecksums::Single(Checksums::new_sha256(hex!(
                 "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -1056,14 +1073,13 @@ mod tests {
         let mut members = BTreeMap::new();
         members.insert(
             "basesystem_0:11-13.el9_noarch".to_owned(),
-            "noarch".to_owned(),
+            observed_in(&["aarch64", "x86_64"]),
         );
         let repo = YumRepo {
             name: "my-repo".to_owned(),
             arches: vec!["aarch64".to_owned(), "x86_64".to_owned()],
             baseurl: "https://example.com/{arch}/".to_owned(),
             members,
-            member_repo_arches: BTreeMap::new(),
             package_aliases_subtargets: subtargets,
             repomd_checksums: repomd,
             snapshot_source: None,
@@ -1108,8 +1124,7 @@ mod tests {
             components: vec!["main".to_owned()],
             distribution: "trixie".to_owned(),
             inrelease_checksums: cs,
-            members: BTreeMap::from([("bash_5.2-5_amd64".to_owned(), "amd64".to_owned())]),
-            member_repo_arches: BTreeMap::new(),
+            members: BTreeMap::from([("bash_5.2-5_amd64".to_owned(), observed_in(&["amd64"]))]),
             package_aliases_subtargets: BTreeSet::new(),
             snapshot_source: None,
             snapshot_settings: settings(),
@@ -1158,12 +1173,11 @@ mod tests {
             distribution: "trixie".to_owned(),
             inrelease_checksums: cs,
             members: BTreeMap::from([
-                ("bash_5.2-5_amd64".to_owned(), "amd64".to_owned()),
-                ("bash_5.2-5_arm64".to_owned(), "arm64".to_owned()),
-                ("data_1.0_all".to_owned(), "all".to_owned()),
-                ("onlyx_1.0_amd64".to_owned(), "amd64".to_owned()),
+                ("bash_5.2-5_amd64".to_owned(), observed_in(&["amd64"])),
+                ("bash_5.2-5_arm64".to_owned(), observed_in(&["arm64"])),
+                ("data_1.0_all".to_owned(), observed_in(&["amd64", "arm64"])),
+                ("onlyx_1.0_amd64".to_owned(), observed_in(&["amd64"])),
             ]),
-            member_repo_arches: BTreeMap::new(),
             package_aliases_subtargets: BTreeSet::new(),
             snapshot_source: None,
             snapshot_settings: settings(),
@@ -1182,18 +1196,16 @@ mod tests {
             !starlark.contains("bash_5.2-5_amd64"),
             "full nevras should not appear: {starlark}"
         );
-        let groups = compress_members(&suite.members, &BTreeMap::new(), &DEB_ARCH_NAMES)
+        let groups = compress_members(&suite.members, &DEB_ARCH_NAMES)
             .expect("compressible")
             .groups;
-        for (current, arches) in [
-            ("amd64", &["all", "amd64"][..]),
-            ("arm64", &["all", "arm64"][..]),
-            ("", &["all"][..]),
-        ] {
+        for current in ["amd64", "arm64", ""] {
+            // That repo's members, or the packages both repos listed
+            // when the platform matches neither.
             let expected: BTreeSet<String> = suite
                 .members
                 .iter()
-                .filter(|(_, a)| arches.contains(&a.as_str()))
+                .filter(|(_, observed_in)| observed_in.contains(current) || observed_in.len() == 2)
                 .map(|(n, _)| n.clone())
                 .collect();
             assert_eq!(
@@ -1212,18 +1224,20 @@ mod tests {
         // Enough members that serde_starlark renders the grouped dict
         // multi-line rather than inlining it.
         let mut members = BTreeMap::from([
-            ("bash_5.2-5_x86_64".to_owned(), "x86_64".to_owned()),
-            ("bash_5.2-5_aarch64".to_owned(), "aarch64".to_owned()),
+            ("bash_5.2-5_x86_64".to_owned(), observed_in(&["x86_64"])),
+            ("bash_5.2-5_aarch64".to_owned(), observed_in(&["aarch64"])),
         ]);
         for i in 0..200 {
-            members.insert(format!("data-{i}_1.0_noarch"), "noarch".to_owned());
+            members.insert(
+                format!("data-{i}_1.0_noarch"),
+                observed_in(&["aarch64", "x86_64"]),
+            );
         }
         let repo = YumRepo {
             name: "my-repo".to_owned(),
             arches: vec!["aarch64".to_owned(), "x86_64".to_owned()],
             baseurl: "https://example.com/{arch}/".to_owned(),
             members,
-            member_repo_arches: BTreeMap::new(),
             package_aliases_subtargets: BTreeSet::new(),
             repomd_checksums: RepomdChecksums::Single(cs),
             snapshot_source: None,
@@ -1263,14 +1277,14 @@ mod tests {
             starlark.ends_with("    ],\n)\n"),
             "attrs and target closing indentation: {starlark}"
         );
-        let groups = compress_members(&repo.members, &BTreeMap::new(), &YUM_ARCH_NAMES)
+        let groups = compress_members(&repo.members, &YUM_ARCH_NAMES)
             .expect("compressible")
             .groups;
         assert_eq!(
             expand_for_test(&groups, &YUM_ARCH_NAMES, "x86_64"),
             repo.members
                 .iter()
-                .filter(|(_, a)| a.as_str() != "aarch64")
+                .filter(|(_, observed_in)| observed_in.contains("x86_64"))
                 .map(|(n, _)| n.clone())
                 .collect::<BTreeSet<_>>(),
             "x86_64 expansion"
@@ -1279,14 +1293,18 @@ mod tests {
 
     #[test]
     fn yum_members_compress_x86_64() {
-        // Arch comes from Package::architecture, so x86_64 (which
-        // contains an underscore) needs no string parsing at all.
+        // The x86_64 suffix contains an underscore of its own, so
+        // compression matches whole suffixes rather than splitting a
+        // NEVRA at its last underscore.
         let members = BTreeMap::from([
-            ("bash_5.2-5_x86_64".to_owned(), "x86_64".to_owned()),
-            ("bash_5.2-5_aarch64".to_owned(), "aarch64".to_owned()),
-            ("onlyarm_1.0-1_aarch64".to_owned(), "aarch64".to_owned()),
+            ("bash_5.2-5_x86_64".to_owned(), observed_in(&["x86_64"])),
+            ("bash_5.2-5_aarch64".to_owned(), observed_in(&["aarch64"])),
+            (
+                "onlyarm_1.0-1_aarch64".to_owned(),
+                observed_in(&["aarch64"]),
+            ),
         ]);
-        let groups = compress_members(&members, &BTreeMap::new(), &YUM_ARCH_NAMES)
+        let groups = compress_members(&members, &YUM_ARCH_NAMES)
             .expect("compressible")
             .groups;
         // The stem shared by both binary arches is stored once.
@@ -1319,12 +1337,15 @@ mod tests {
             for arch in ["amd64", "arm64"] {
                 members.insert(
                     format!("asterisk-core-sounds-en-{:03}_1.0-1_{arch}", i),
-                    arch.to_owned(),
+                    observed_in(&[arch]),
                 );
             }
         }
-        members.insert("zz-data_1.0-1_all".to_owned(), "all".to_owned());
-        let groups = compress_members(&members, &BTreeMap::new(), &DEB_ARCH_NAMES)
+        members.insert(
+            "zz-data_1.0-1_all".to_owned(),
+            observed_in(&["amd64", "arm64"]),
+        );
+        let groups = compress_members(&members, &DEB_ARCH_NAMES)
             .expect("compressible")
             .groups;
         let family = groups
@@ -1333,7 +1354,7 @@ mod tests {
         assert_eq!(family.len(), 200, "family entries: {family:?}");
         assert!(
             family.iter().all(|e| e.ends_with("|xr")),
-            "both-arch entries carry xr: {family:?}"
+            "entries listed by both repos carry xr: {family:?}"
         );
         assert!(
             groups
@@ -1345,7 +1366,7 @@ mod tests {
         for current in ["amd64", "arm64"] {
             let expected: BTreeSet<String> = members
                 .iter()
-                .filter(|(_, a)| a.as_str() == "all" || a.as_str() == current)
+                .filter(|(_, observed_in)| observed_in.contains(current))
                 .map(|(n, _)| n.clone())
                 .collect();
             assert_eq!(
@@ -1355,10 +1376,10 @@ mod tests {
             );
         }
         // Compressed rendering must actually shrink the plain one.
-        let plain = members_starlark(&members, &BTreeMap::new())
+        let plain = members_starlark(&members, &["amd64".to_owned(), "arm64".to_owned()])
             .expect("renders")
             .expect("non-empty");
-        let compressed = members_compressed_starlark(&members, &BTreeMap::new(), &DEB_ARCH_NAMES)
+        let compressed = members_compressed_starlark(&members, &DEB_ARCH_NAMES)
             .expect("renders")
             .expect("compressed");
         assert!(
@@ -1376,14 +1397,17 @@ mod tests {
         // single entry. Factoring out a prefix for one stem saves
         // nothing, so the group is dissolved into the `""` bucket.
         let mut members = BTreeMap::new();
-        members.insert("arctica-greeter_1.0_amd64".to_owned(), "amd64".to_owned());
+        members.insert(
+            "arctica-greeter_1.0_amd64".to_owned(),
+            observed_in(&["amd64"]),
+        );
         for name in ["alpha", "beta", "gamma", "delta"] {
             members.insert(
                 format!("arctica-session-{name}_1.0_amd64"),
-                "amd64".to_owned(),
+                observed_in(&["amd64"]),
             );
         }
-        let groups = compress_members(&members, &BTreeMap::new(), &DEB_ARCH_NAMES)
+        let groups = compress_members(&members, &DEB_ARCH_NAMES)
             .expect("compressible")
             .groups;
         assert!(
@@ -1425,17 +1449,17 @@ mod tests {
             ] {
                 members.insert(
                     format!("{name}_0:202612{i:02}-010000_aarch64"),
-                    "aarch64".to_owned(),
+                    observed_in(&["aarch64"]),
                 );
             }
             // A version with underscores of its own must not split the
             // package into one group per date.
             members.insert(
                 format!("acme-clock_0:202612{i:02}_060054_abcdef012345-1.example_aarch64"),
-                "aarch64".to_owned(),
+                observed_in(&["aarch64"]),
             );
         }
-        let groups = compress_members(&members, &BTreeMap::new(), &YUM_ARCH_NAMES)
+        let groups = compress_members(&members, &YUM_ARCH_NAMES)
             .expect("compressible")
             .groups;
         for prefix in [
@@ -1507,23 +1531,26 @@ mod tests {
         for i in 0..20 {
             members.insert(
                 format!("acme-cloud-agent_0:{i}-1_aarch64"),
-                "aarch64".to_owned(),
+                observed_in(&["aarch64"]),
             );
-            members.insert(format!("acme-widget_0:{i}-1_aarch64"), "aarch64".to_owned());
+            members.insert(
+                format!("acme-widget_0:{i}-1_aarch64"),
+                observed_in(&["aarch64"]),
+            );
         }
         for i in 0..3 {
             members.insert(
                 format!("acme-cloud-probes_0:{i}-1_aarch64"),
-                "aarch64".to_owned(),
+                observed_in(&["aarch64"]),
             );
         }
         for i in 0..3 {
             members.insert(
                 format!("acme-lonely-{i}_0:1-1_aarch64"),
-                "aarch64".to_owned(),
+                observed_in(&["aarch64"]),
             );
         }
-        let groups = compress_members(&members, &BTreeMap::new(), &YUM_ARCH_NAMES)
+        let groups = compress_members(&members, &YUM_ARCH_NAMES)
             .expect("compressible")
             .groups;
         assert!(
@@ -1626,10 +1653,10 @@ mod tests {
         // shrink); `render_target` decides plain-vs-compressed by
         // rendered size, not here.
         let single = BTreeMap::from([
-            ("bash_5.2-5_amd64".to_owned(), "amd64".to_owned()),
-            ("data_1.0_all".to_owned(), "all".to_owned()),
+            ("bash_5.2-5_amd64".to_owned(), observed_in(&["amd64"])),
+            ("data_1.0_all".to_owned(), observed_in(&["amd64"])),
         ]);
-        let groups = compress_members(&single, &BTreeMap::new(), &DEB_ARCH_NAMES)
+        let groups = compress_members(&single, &DEB_ARCH_NAMES)
             .expect("compressible")
             .groups;
         assert_eq!(
@@ -1639,22 +1666,26 @@ mod tests {
         );
         assert_eq!(
             expand_for_test(&groups, &DEB_ARCH_NAMES, "arm64"),
-            BTreeSet::from(["data_1.0_all".to_owned()]),
-            "other arch sees only arch-independent members"
+            BTreeSet::new(),
+            "no arm repo listed anything, arch-independent packages included"
         );
-        // A member the letters can't name stays plain on its own, rather
-        // than taking the whole repo down with it. An x86_64 repo with a
-        // few stray i386 packages is the real case; `any` is the same
-        // shape, since it isn't the canonical `all` a deb decoder emits.
+        // A member whose membership the letters can't name stays plain
+        // on its own, rather than taking the whole repo down with it.
+        // An x86_64 repo listing a few i386 packages is the real case.
         let mut mixed = BTreeMap::new();
         for i in 0..20 {
-            mixed.insert(format!("acme-widget_0:{i}-1_x86_64"), "x86_64".to_owned());
+            mixed.insert(
+                format!("acme-widget_0:{i}-1_x86_64"),
+                observed_in(&["x86_64"]),
+            );
         }
-        mixed.insert("acme-legacy_0:1-1_i386".to_owned(), "i386".to_owned());
-        mixed.insert("acme-older_0:1-1_i686".to_owned(), "i686".to_owned());
-        mixed.insert("ba|sh_0:1-1_x86_64".to_owned(), "x86_64".to_owned());
-        let compressed = compress_members(&mixed, &BTreeMap::new(), &YUM_ARCH_NAMES)
-            .expect("mostly compressible");
+        mixed.insert(
+            "acme-legacy_0:1-1_i386".to_owned(),
+            observed_in(&["x86_64"]),
+        );
+        mixed.insert("acme-older_0:1-1_i686".to_owned(), observed_in(&["x86_64"]));
+        mixed.insert("ba|sh_0:1-1_x86_64".to_owned(), observed_in(&["x86_64"]));
+        let compressed = compress_members(&mixed, &YUM_ARCH_NAMES).expect("mostly compressible");
         assert_eq!(
             compressed.groups.get("acme-widget_0:").map(Vec::len),
             Some(20),
@@ -1667,14 +1698,13 @@ mod tests {
                 "acme-older_0:1-1_i686",
                 "ba|sh_0:1-1_x86_64",
             ],
-            "only the unrepresentable members stay plain"
+            "only the members no letter names exactly stay plain"
         );
         let repo = YumRepo {
             name: "acme".to_owned(),
             arches: vec!["x86_64".to_owned()],
             baseurl: "https://example.com/{arch}/".to_owned(),
             members: mixed,
-            member_repo_arches: BTreeMap::new(),
             package_aliases_subtargets: BTreeSet::new(),
             repomd_checksums: RepomdChecksums::Single(Checksums::new_sha256(hex!(
                 "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -1690,11 +1720,8 @@ mod tests {
                 && starlark.contains("\"acme-legacy_0:1-1_i386\""),
             "both forms render together: {starlark}"
         );
-        // Nothing representable at all still means no compressed form.
-        assert_eq!(
-            compress_members(&compressed.plain, &BTreeMap::new(), &YUM_ARCH_NAMES),
-            None
-        );
+        // Nothing a letter can name at all still means no compressed form.
+        assert_eq!(compress_members(&compressed.plain, &YUM_ARCH_NAMES), None);
     }
 
     #[test]
@@ -1712,7 +1739,6 @@ mod tests {
             arches: vec!["x86_64".to_owned()],
             baseurl: "https://example.com/{arch}/".to_owned(),
             members: BTreeMap::new(),
-            member_repo_arches: BTreeMap::new(),
             package_aliases_subtargets: set,
             repomd_checksums: RepomdChecksums::Single(cs),
             snapshot_source: None,
@@ -1769,21 +1795,14 @@ mod tests {
         let members = BTreeMap::from([
             (
                 "iptables-services_0:1_noarch".to_owned(),
-                "noarch".to_owned(),
-            ),
-            ("shared_0:1_noarch".to_owned(), "noarch".to_owned()),
-        ]);
-        let repo_arches = BTreeMap::from([
-            (
-                "iptables-services_0:1_noarch".to_owned(),
-                BTreeSet::from(["aarch64".to_owned()]),
+                observed_in(&["aarch64"]),
             ),
             (
                 "shared_0:1_noarch".to_owned(),
-                BTreeSet::from(["aarch64".to_owned(), "x86_64".to_owned()]),
+                observed_in(&["aarch64", "x86_64"]),
             ),
         ]);
-        let groups = compress_members(&members, &repo_arches, &YUM_ARCH_NAMES)
+        let groups = compress_members(&members, &YUM_ARCH_NAMES)
             .expect("compressible")
             .groups;
         assert_eq!(
@@ -1794,9 +1813,104 @@ mod tests {
             expand_for_test(&groups, &YUM_ARCH_NAMES, "aarch64").len(),
             2
         );
-        let plain = members_starlark(&members, &repo_arches)
+        let plain = members_starlark(&members, &["aarch64".to_owned(), "x86_64".to_owned()])
             .expect("renders")
             .expect("plain members");
         assert!(plain.contains("ovr_config//cpu:arm64"), "{plain}");
+    }
+
+    #[test]
+    fn members_follow_observed_repodata_membership() {
+        // Real repodata doesn't sort itself by the arch at the end of
+        // a NEVRA. CentOS x86_64 indexes carry i686 multilib, hashicorp's
+        // x86_64 index carries i386 and armv7hl builds, and microsoft
+        // publishes one shared index listing both arches' packages and
+        // `src` for everyone. The snapshotter saw which index listed
+        // each package, and that observation is the only input here.
+        let members = BTreeMap::from([
+            ("acme_0:1-1_aarch64".to_owned(), observed_in(&["aarch64"])),
+            ("acme_0:1-1_i686".to_owned(), observed_in(&["x86_64"])),
+            ("acme_0:1-1_x86_64".to_owned(), observed_in(&["x86_64"])),
+            ("data_0:1-1_noarch".to_owned(), observed_in(&["aarch64"])),
+            (
+                "shared_0:1-1_src".to_owned(),
+                observed_in(&["aarch64", "x86_64"]),
+            ),
+            (
+                "shared_0:1-1_x86_64".to_owned(),
+                observed_in(&["aarch64", "x86_64"]),
+            ),
+            ("stray_0:1-1_aarch64".to_owned(), observed_in(&["x86_64"])),
+            ("vendor_0:1-1_armv7hl".to_owned(), observed_in(&["x86_64"])),
+        ]);
+        let repo_arches = ["aarch64".to_owned(), "x86_64".to_owned()];
+
+        let plain = members_starlark(&members, &repo_arches)
+            .expect("renders")
+            .expect("plain members");
+        let (unconditional, select) = plain
+            .split_once("select(")
+            .unwrap_or_else(|| panic!("plain members select by membership: {plain}"));
+        for nevra in ["shared_0:1-1_src", "shared_0:1-1_x86_64"] {
+            assert!(
+                unconditional.contains(nevra),
+                "a package both indexes listed stays unconditional: {plain}"
+            );
+        }
+        let branch = |constraint: &str| {
+            let start = select
+                .find(constraint)
+                .unwrap_or_else(|| panic!("missing {constraint} branch: {plain}"));
+            let rest = &select[start + constraint.len()..];
+            let end = ["ovr_config//cpu:", "\"DEFAULT\""]
+                .into_iter()
+                .filter_map(|next| rest.find(next))
+                .min()
+                .unwrap_or(rest.len());
+            &rest[..end]
+        };
+        let x86 = branch("ovr_config//cpu:x86_64");
+        for nevra in [
+            "acme_0:1-1_i686",
+            "acme_0:1-1_x86_64",
+            "stray_0:1-1_aarch64",
+            "vendor_0:1-1_armv7hl",
+        ] {
+            assert!(x86.contains(nevra), "x86 repodata listed {nevra}: {plain}");
+        }
+        let arm = branch("ovr_config//cpu:arm64");
+        for nevra in ["acme_0:1-1_aarch64", "data_0:1-1_noarch"] {
+            assert!(arm.contains(nevra), "arm repodata listed {nevra}: {plain}");
+        }
+        assert!(
+            !arm.contains("i686") && !x86.contains("data_0:1-1_noarch"),
+            "no branch claims a package its repodata didn't list: {plain}"
+        );
+
+        // No letter names the stray or the shared x86 package exactly:
+        // `r` would invent the first on arm, and `x` would drop the
+        // second from arm. Both stay plain.
+        let compressed = compress_members(&members, &YUM_ARCH_NAMES).expect("compressible");
+        for nevra in ["stray_0:1-1_aarch64", "shared_0:1-1_x86_64"] {
+            assert!(
+                compressed.plain.contains_key(nevra),
+                "{nevra} has no exact letter: {:?}",
+                compressed.plain.keys().collect::<Vec<_>>()
+            );
+        }
+        assert!(
+            !expand_for_test(&compressed.groups, &YUM_ARCH_NAMES, "aarch64")
+                .contains("stray_0:1-1_aarch64"),
+            "arm expansion doesn't invent the stray package"
+        );
+        // The leftovers render against every repo the target
+        // publishes, so they still select.
+        let leftovers = members_starlark(&compressed.plain, &repo_arches)
+            .expect("renders")
+            .expect("plain leftovers");
+        assert!(
+            leftovers.contains("select(") && leftovers.contains("acme_0:1-1_i686"),
+            "leftovers select by membership: {leftovers}"
+        );
     }
 }

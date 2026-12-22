@@ -230,12 +230,13 @@ def _suite_impl(ctx: AnalysisContext) -> list[Provider]:
     )
     alias_subtargets = {name + ".deb": [DefaultInfo(out)] for name, out in alias_outputs.items()}
 
-    # Members expose every package in the suite by
-    # `{name}_{version}_{arch}`. Unlike yum, one suite analysis covers all
-    # architectures against a single archive url, so every member is
-    # downloadable here. Snapshotted suites carry `members_compressed`
-    # (expanded for this platform's arch); `members` stays as full
-    # NEVRAs for hand-written targets.
+    # Members are the packages this platform's indexes actually
+    # listed. One suite analysis covers every architecture against a
+    # single archive url, so anything in the suite would download
+    # fine here, but membership still comes from the indexes the
+    # snapshotter read rather than from the arch in a NEVRA. It
+    # records that membership as a plain list plus a select and as
+    # letters in `members_compressed`.
     member_nevras = list(ctx.attrs.members) + expand_members(
         ctx.attrs.members_compressed,
         arch_names = ["all", "amd64", "arm64"],
@@ -321,7 +322,7 @@ _suite = rule(
         "members": attrs.list(
             attrs.string(),
             default = [],
-            doc = "Full `{name}_{version}_{arch}` NEVRAs: arch-independent members plus (via select) single-arch members for the current arch. The snapshot binary emits this as a plain list plus a per-arch select(); the rule downloads all members (checksums from the package indexes) and exposes them as `packages` subtargets and in `DebSuiteInfo`.",
+            doc = "Packages no compressed membership letter names exactly, as full `{name}_{version}_{arch}` NEVRAs: what every index listed, plus a select for the rest. The snapshot binary emits this from the indexes it read, never from the arch in a NEVRA, and the rule downloads the members this analysis resolved to (checksums from the package indexes) as `packages` subtargets and in `DebSuiteInfo`.",
         ),
         "members_allowlist": attrs.option(
             attrs.source(),
@@ -332,7 +333,7 @@ _suite = rule(
             attrs.string(),
             attrs.list(attrs.string()),
             default = {},
-            doc = "Compressed form of `members` emitted by the snapshot binary for multi-arch suites (see `expand_members` in `//antlir/antlir2/package_managers/snapshot:members.bzl`). Expanded in the rule impl for the current arch and merged with `members`.",
+            doc = "Members whose observed index membership a letter names exactly, emitted by the snapshot binary (see `expand_members` in `//antlir/antlir2/package_managers/snapshot:members.bzl`). Expanded here to what this platform's indexes listed and merged with `members`.",
         ),
         "package_aliases_subtargets": attrs.list(attrs.string(), default = [], doc = "List of package names to expose as `package_aliases_subtargets`"),
         "package_subtargets": attrs.list(attrs.string(), default = [], doc = "Deprecated alias for `package_aliases_subtargets`"),
