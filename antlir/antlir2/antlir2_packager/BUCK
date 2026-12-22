@@ -84,6 +84,7 @@ feature.new(
             ),
             "DEFAULT": feature.rpms_install(
                 rpms = [
+                    "systemd-rpm-macros",
                     "rpm-build",
                     "rpm-sign",
                 ]
