@@ -91,6 +91,7 @@ feature.new(
         }),
         ":erofs-utils",
         ":btrfs-progs",
+        ":mountpoints",
     ],
     visibility = [],
 )
@@ -160,6 +161,33 @@ feature.new(
             ),
         ],
         oss = [feature.package_install(subjects = ["btrfs-progs"])],
+    ),
+    visibility = [],
+)
+
+feature.new(
+    name = "mountpoints",
+    features = [
+        feature.ensure_dirs_exist(dirs = "/__antlir2__"),
+        feature.ensure_subdirs_exist(
+            into_dir = "/__antlir2__",
+            subdirs_to_create = "root",
+        ),
+        feature.ensure_subdirs_exist(
+            into_dir = "/__antlir2__",
+            subdirs_to_create = "working_directory",
+        ),
+        feature.ensure_subdirs_exist(
+            into_dir = "/__antlir2__",
+            subdirs_to_create = "out",
+        ),
+    ]
+    + internal_external(
+        fb = [
+            feature.ensure_dirs_exist(dirs = "/usr/local/fbcode"),
+            feature.ensure_dirs_exist(dirs = "/mnt/gvfs"),
+        ],
+        oss = [],
     ),
     visibility = [],
 )
