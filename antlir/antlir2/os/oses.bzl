@@ -145,15 +145,6 @@ if is_facebook:
             package_managers = ["yum", "rpm", "dnf5"],
             has_platform_toolchain = False,
         ),
-        # centos8 builds are flaky but it's effectively dead in prod so we don't
-        # care and don't need a system toolchain for it (or its rhel8(.8)
-        # cousins)
-        _new_os(
-            name = "centos8",
-            package_managers = ["yum", "rpm", "dnf"],
-            architectures = [new_arch_t("x86_64")],
-            has_platform_toolchain = False,
-        ),
         _new_os(
             name = "rhel8",
             package_managers = ["yum", "rpm", "dnf"],

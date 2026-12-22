@@ -114,7 +114,6 @@ feature.new(
         fb = [
             select({
                 "//antlir/antlir2/os/package_manager:package_manager[apt]": None,
-                "//antlir/antlir2/os:centos8": None,
                 "//antlir/antlir2/os:rhel8": None,
                 "//antlir/antlir2/os:rhel8.8": None,
                 "DEFAULT": [
@@ -129,7 +128,6 @@ feature.new(
         oss = [
             select({
                 "//antlir/antlir2/os/package_manager:package_manager[apt]": None,
-                "//antlir/antlir2/os:centos8": None,
                 "//antlir/antlir2/os:rhel8": None,
                 "//antlir/antlir2/os:rhel8.8": None,
                 "DEFAULT": feature.rpms_install(

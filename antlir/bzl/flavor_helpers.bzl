@@ -11,7 +11,6 @@ information check out [the flavor docs](/docs/concepts/rpms/overview).
 def _get_shortname(flavor):
     shortname = getattr(flavor, "shortname", None)
     return shortname or {
-        "centos8": "c8",
         "centos9": "c9",
     }.get(flavor, flavor)
 
