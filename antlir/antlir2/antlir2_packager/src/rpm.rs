@@ -310,6 +310,10 @@ AutoProv: {autoprov}
         // https://asamalik.fedorapeople.org/tmp-docs-preview/packaging-guidelines/#_shebang_lines).
         // This breaks PARs, so we want to disable it.
         spec.push_str("%undefine __brp_mangle_shebangs\n");
+        // EL10's redhat-rpm-config runs check-rpaths, which rejects every
+        // absolute RPATH/RUNPATH outside the system lib dirs, including the
+        // /usr/local/fbcode ones that fbcode binaries carry.
+        spec.push_str("%undefine __brp_check_rpaths\n");
 
         if std::fs::read_dir(layer)
             .context("failed to list layer contents")?
