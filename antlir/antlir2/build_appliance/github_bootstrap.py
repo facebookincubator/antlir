@@ -54,6 +54,7 @@ DNF_PACKAGES = (
 # Directories from //antlir/antlir2/build_appliance:features, plus the
 # dnf cache and repos directories from the dnf features.
 APPLIANCE_DIRS = (
+    "dev",
     "__antlir2__",
     "__antlir2__/root",
     "__antlir2__/build_appliance",
