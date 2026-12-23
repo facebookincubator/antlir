@@ -1,24 +1,15 @@
 load("//antlir/antlir2/bzl/flavor:defs.bzl", "flavor")
-load("//antlir/bzl:build_defs.bzl", "buck_genrule", "http_archive")
+load("//antlir/antlir2/bzl/image:build_appliance.bzl", "build_appliance")
 load("//antlir/antlir2/bzl/image:defs.bzl", "image")
 load("//antlir/antlir2/bzl/package:defs.bzl", "package")
-load("//antlir/antlir2/bzl/image:build_appliance.bzl", "build_appliance")
-load("//antlir/antlir2/package_managers/yum:repo.bzl", "repo_set")
-
-repo_set(
-    name = "empty-repo-set",
-    repo_sets = [],
-    repos = [],
-    visibility = [
-        "PUBLIC",
-    ],
-)
+load("//antlir/antlir2/package_managers/yum:repo.bzl", "repo", "repo_set")
+load("//antlir/bzl:build_defs.bzl", "buck_genrule", "http_archive")
 
 flavor.dnf(
     name = "centos10",
-    # Generated RPM snapshots are unavailable in OSS; use the empty set (eval-only CI).
-    default_repo_set = ":empty-repo-set",
+    default_repo_set = ":default-repo-set",
     default_versionlock = "//antlir/antlir2/package_managers/dnf/build_appliance:empty-dnf-versionlock.json",
+    os = "//antlir/antlir2/os:centos10",
     visibility = ["PUBLIC"],
 )
 
@@ -26,45 +17,48 @@ http_archive(
     name = "build-appliance.tar.zst",
     urls = select({
         "ovr_config//cpu:arm64": [
-            "https://github.com/facebookincubator/antlir/releases/download/bootstrap-build-appliance-2/build-appliance-centos10-aarch64.tar.zst",
+            "https://github.com/facebookincubator/antlir/releases/download/bootstrap-build-appliance-3/build-appliance-centos10-aarch64.tar.zst",
         ],
         "ovr_config//cpu:x86_64": [
-            "https://github.com/facebookincubator/antlir/releases/download/bootstrap-build-appliance-2/build-appliance-centos10-x86_64.tar.zst",
+            "https://github.com/facebookincubator/antlir/releases/download/bootstrap-build-appliance-3/build-appliance-centos10-x86_64.tar.zst",
         ],
     }),
     sha256 = select({
-        "ovr_config//cpu:arm64": "5aa9c939cdc21535451e3e42c167a8455bc38d0aaae7c5e8877dbc76b7e27b85",
-        "ovr_config//cpu:x86_64": "34ab1b9d1d0b705613b4bf5e0716faf894b41263da94a14378fd4ad819847b5f",
+        "ovr_config//cpu:arm64": "ccf5c41f25dfc15c2b0cf2bd4faccba6938456122dc2d52f8af62d19e1c69f6e",
+        "ovr_config//cpu:x86_64": "b0a392125ed204e119bec2147703039d36b6390cb99d318ccfc4ab5803000490",
     }),
 )
 
-# Images build with the prebuilt appliance, the way the debian/ubuntu
-# flavors work. The .layer below rebuilds the next appliance (packaged
-# as build-appliance.impl.tar.zst for upload); it provides LayerInfo,
-# not BuildApplianceInfo, so it cannot be what this name refers to.
 build_appliance(
     name = "build-appliance",
     src = ":build-appliance.tar.zst",
     visibility = ["PUBLIC"],
 )
 
-image.layer(
-    name = "build-appliance.layer",
-    build_appliance = ":build-appliance",
-    features = [
-        "//antlir/antlir2/build_appliance:features",
-    ],
+# TODO: build the build appliance self-hosting using antlir2 itself
+
+repo(
+    name = "centos-stream/10/BaseOS",
+    baseurl = "https://mirror.facebook.net/centos-composes/10/CentOS-Stream-10-20261218.0/compose/BaseOS/{arch}/os",
 )
 
-package.unprivileged_dir(
-    name = "build-appliance.dir",
-    layer = ":build-appliance.layer",
+repo(
+    name = "centos-stream/10/AppStream",
+    baseurl = "https://mirror.facebook.net/centos-composes/10/CentOS-Stream-10-20261218.0/compose/AppStream/{arch}/os",
 )
 
-buck_genrule(
-    name = "build-appliance.impl.tar.zst",
-    cmd = """
-        tar -cf $TMP/ba.tar -C $(location :build-appliance.dir) .
-        zstd $TMP/ba.tar -o $OUT
-    """,
+# Insanely, centos no longer packages btrfs-progs, so we need to use this
+# (sadly, live updating) epel repo to get it
+repo(
+    name = "epel",
+    baseurl = "https://mirror.facebook.net/fedora/epel/10s/Everything/{arch}/"
+)
+
+repo_set(
+    name = "default-repo-set",
+    repos = [
+        ":centos-stream/10/BaseOS",
+        ":centos-stream/10/AppStream",
+        ":epel",
+    ]
 )

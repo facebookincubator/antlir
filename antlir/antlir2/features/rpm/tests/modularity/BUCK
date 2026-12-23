@@ -2,6 +2,7 @@ load("//antlir/antlir2/bzl/feature:defs.bzl", "feature")
 load("//antlir/antlir2/bzl/image:defs.bzl", "image")
 load("//antlir/antlir2/features/rpm/tests:defs.bzl", "expected_t", "test_rpms")
 load("//antlir/antlir2/testing:image_test.bzl", "image_sh_test")
+load("//antlir/bzl:internal_external.bzl", "internal_external")
 
 oncall("antlir")
 
@@ -23,6 +24,10 @@ unconfigured = test_rpms(
         "//antlir/antlir2/features/rpm/tests:test-deps",
         feature.rpms_install(rpms = ["nginx"]),
     ],
+    labels = internal_external(
+        fb = [],
+        oss = ["disabled"],
+    ),
 )
 
 image_sh_test(
@@ -44,6 +49,10 @@ specific_stream = test_rpms(
         ),
         feature.rpms_install(rpms = ["nginx"]),
     ],
+    labels = internal_external(
+        fb = [],
+        oss = ["disabled"],
+    ),
 )
 
 image_sh_test(
@@ -61,6 +70,10 @@ image.layer(
             stream = "1.22",
         ),
     ],
+    labels = internal_external(
+        fb = [],
+        oss = ["disabled"],
+    ),
 )
 
 enable_then_install = test_rpms(
@@ -71,6 +84,10 @@ enable_then_install = test_rpms(
     features = [
         feature.rpms_install(rpms = ["nginx"]),
     ],
+    labels = internal_external(
+        fb = [],
+        oss = ["disabled"],
+    ),
     parent_layer = ":enable-then-install-parent",
 )
 

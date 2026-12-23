@@ -70,7 +70,7 @@ def _new_os(name: str, **kwargs):
         "build_appliance",
         internal_external(
             fb = "antlir//antlir/antlir2/facebook/images/build_appliance/{}:build-appliance".format(name),
-            oss = "toolchains//:build-appliance-{}".format(name),
+            oss = "antlir//flavor/{}:build-appliance".format(name),
         ),
     )
     kwargs.setdefault("target", "antlir//antlir/antlir2/os:" + name)
@@ -182,6 +182,22 @@ if is_facebook:
             architectures = [new_arch_t("x86_64")],
             build_appliance = "antlir//antlir/antlir2/facebook/images/build_appliance/centos10:build-appliance",
             has_platform_toolchain = False,
+        ),
+    ])
+# TODO: come up with a better way to manage this oss/internal split
+else:
+    OSES.extend([
+        _new_os(
+            name = "centos9",
+            package_managers = ["yum", "rpm", "dnf"],
+        ),
+        _new_os(
+            name = "centos10",
+            package_managers = ["yum", "rpm", "dnf"],
+        ),
+        _new_os(
+            name = "eln",
+            package_managers = ["yum", "rpm", "dnf"],
         ),
     ])
 
