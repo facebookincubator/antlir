@@ -5,13 +5,7 @@
 
 load("//antlir/antlir2/bzl:platform.bzl", "rule_with_default_target_platform")
 load("//antlir/antlir2/bzl/dnf:reflink.bzl", "rpm_reflink_flavor_attr")
-load(
-    "//antlir/antlir2/package_managers/dnf/rules:repo.bzl",
-    "add_solv_files",
-    "dnf_safe_id",
-    "repo_info_from_rpms",
-    "repo_sub_targets",
-)
+load("//antlir/antlir2/package_managers/dnf/rules:repo.bzl", "add_solv_files", "dnf_safe_id")
 load("//antlir/antlir2/package_managers/dnf/rules:rpm.bzl", "RpmInfo")
 load(":repo_info.bzl", "YumRepoInfo")
 
@@ -48,9 +42,7 @@ def _impl(ctx: AnalysisContext) -> list[Provider]:
 
     # dnf is handed a repository that really is on disk: every rpm is
     # populated first and createrepo_c describes what it finds there, so
-    # nothing about this side knows how to download a package. The old
-    # provider below composes its repodata from xml chunks instead, since
-    # that is the only shape a snapshot can take.
+    # nothing about this side knows how to download a package.
     rpms_tree = ctx.actions.copied_dir("yum_rpms", tree, has_content_based_path = False)
     repo_root = ctx.actions.declare_output("yum_repo", dir = True, has_content_based_path = False)
     ctx.actions.run(
@@ -85,23 +77,10 @@ def _impl(ctx: AnalysisContext) -> list[Provider]:
         out_name = "yum_repodata_with_solv",
     )
 
-    old = repo_info_from_rpms(
-        actions = ctx.actions,
-        repo_id = repo_id,
-        rpm_infos = rpm_infos,
-        makecache = ctx.attrs.makecache[RunInfo],
-        makerepo = ctx.attrs.makerepo[RunInfo],
-        compress = ctx.attrs.compress,
-        dnf_conf = ctx.attrs.dnf_conf,
-        gpg_keys = ctx.attrs.gpg_keys,
-        logical_id = ctx.attrs.logical_id,
-    )
-
     return [
         DefaultInfo(
-            default_outputs = [old.repodata],
-            sub_targets = repo_sub_targets(old)
-            | {
+            default_outputs = [repodata],
+            sub_targets = {
                 "debug_only": [
                     DefaultInfo(
                         sub_targets = {
@@ -110,14 +89,16 @@ def _impl(ctx: AnalysisContext) -> list[Provider]:
                         }
                     )
                 ],
+                "offline": [DefaultInfo(default_outputs = [repo_root])],
                 "packages": [DefaultInfo(sub_targets = {key: [DefaultInfo(artifact)] for key, artifact in members.items()})],
+                "plain_repodata": [DefaultInfo(default_outputs = [repodata_dir])],
+                "repodata": [DefaultInfo(default_outputs = [repodata])],
             },
         ),
-        old.info,
         YumRepoInfo(
             baseurl = ctx.label,
             dnf_safe_id = repo_id,
-            dnf_conf_json = old.info.dnf_conf_json,
+            dnf_conf_json = ctx.actions.write_json("dnf_conf.json", ctx.attrs.dnf_conf, has_content_based_path = False),
             gpg_keys = ctx.attrs.gpg_keys,
             logical_id = ctx.attrs.logical_id,
             members = members,
@@ -131,15 +112,10 @@ def _impl(ctx: AnalysisContext) -> list[Provider]:
 _local_repo = rule(
     impl = _impl,
     attrs = {
-        # Only the old provider's repodata is compressed on request. The
-        # createrepo_c metadata stays plain, since these repositories are
-        # small and every dnf version can read it that way.
-        "compress": attrs.enum(["none", "gzip"], default = "gzip"),
         "dnf_conf": attrs.dict(attrs.string(), attrs.string(), default = {}),
         "gpg_keys": attrs.list(attrs.source(doc = "GPG keys that packages are signed with"), default = []),
         "logical_id": attrs.option(attrs.string(), doc = "repo name as in dnf.conf", default = None),
         "makecache": attrs.default_only(attrs.exec_dep(default = "antlir//antlir/antlir2/package_managers/dnf/rules/makecache:makecache")),
-        "makerepo": attrs.default_only(attrs.exec_dep(default = "antlir//antlir/antlir2/package_managers/dnf/rules/makerepo:makerepo")),
         "rpms": attrs.list(
             attrs.dep(providers = [RpmInfo]),
             doc = "All RPMs that should be included in this repo",
@@ -162,11 +138,6 @@ _local_repo = rule(
         A yum repository built from rpm targets in this repo, rather than
         downloaded from somewhere that serves one.
 
-        This provides both `YumRepoInfo` and the fast_snapshot-era
-        `RepoInfo`, because layers are still moving from the second to the
-        first and a local repository routinely sits in a repo set beside
-        snapshotted ones. The old provider should go away with the rest of
-        fast_snapshot.
     """,
     supports_incoming_transition = True,
 )
