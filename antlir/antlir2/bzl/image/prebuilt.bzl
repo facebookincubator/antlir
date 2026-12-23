@@ -13,6 +13,7 @@ load("//antlir/antlir2/bzl:types.bzl", "BuildApplianceInfo", "FlavorInfo", "Laye
 load("//antlir/antlir2/bzl/image:cfg.bzl", "attrs_selected_by_cfg", "cfg_attrs", "layer_cfg")
 load("//antlir/antlir2/bzl/package:oci.bzl", "OciLayersInfo", "oci_arch")
 load("//antlir/antlir2/os:oses.bzl", "OSES")
+load("//antlir/antlir2/toolchain:defs.bzl", "Antlir2ToolchainInfo")
 load("//antlir/bzl:internal_external.bzl", "internal_external")
 
 PrebuiltImageInfo = provider(
@@ -161,7 +162,7 @@ def _impl(ctx: AnalysisContext) -> list[Provider]:
 _prebuilt = rule(
     impl = _impl,
     attrs = {
-        "antlir2": attrs.exec_dep(default = "antlir//antlir/antlir2/antlir2:antlir2"),
+        "antlir2": attrs.toolchain_dep(default = "antlir//antlir/antlir2/toolchain:antlir2", providers = [Antlir2ToolchainInfo]),
         "antlir2_receive": attrs.default_only(attrs.exec_dep(default = "antlir//antlir/antlir2/antlir2_receive:antlir2-receive")),
         "flavor": attrs.option(attrs.dep(providers = [FlavorInfo]), default = None),
         "force_root_ownership": attrs.bool(default = False),
@@ -218,7 +219,7 @@ def _oci_impl(ctx: AnalysisContext) -> list[Provider]:
 _oci_prebuilt = rule(
     impl = _oci_impl,
     attrs = {
-        "antlir2": attrs.exec_dep(default = "antlir//antlir/antlir2/antlir2:antlir2"),
+        "antlir2": attrs.toolchain_dep(default = "antlir//antlir/antlir2/toolchain:antlir2", providers = [Antlir2ToolchainInfo]),
         "antlir2_receive": attrs.default_only(attrs.exec_dep(default = "antlir//antlir/antlir2/antlir2_receive:antlir2-receive")),
         "flavor": attrs.option(attrs.dep(providers = [FlavorInfo]), default = None),
         "labels": attrs.list(attrs.string(), default = []),

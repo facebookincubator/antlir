@@ -1,0 +1,21 @@
+name: Antlir Toolchain
+on: [push, pull_request, workflow_dispatch]
+
+defaults:
+  run:
+    shell: bash
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: facebook/install-dotslash@latest
+      - name: Build
+        run: |
+          ./buck2 build //antlir/antlir2/antlir2:antlir2

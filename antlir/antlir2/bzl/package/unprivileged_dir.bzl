@@ -64,8 +64,7 @@ def _unprivileged_dir_impl(ctx: AnalysisContext):
             {
                 "layer": ctx.attrs.layer,
                 "name": str(ctx.label.raw_target()),
-                "_analyze_feature": ctx.attrs._analyze_feature,
-                "_antlir2": ctx.attrs._antlir2,
+                "_antlir2_toolchain": ctx.attrs._antlir2_toolchain,
                 "_dot_meta_feature": ctx.attrs._dot_meta_feature,
                 "_plugins": ctx.attrs._plugins + (ctx.plugins[FeaturePluginPluginKind] if FeaturePluginPluginKind in ctx.plugins else []),
                 "_run_container": ctx.attrs._run_container,

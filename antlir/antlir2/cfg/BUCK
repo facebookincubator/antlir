@@ -25,6 +25,34 @@ constraint(
     visibility = ["PUBLIC"],
 )
 
+# How feature implementations reach the `antlir2` binary: as dynamically
+# loaded plugins (the default) or statically bundled into the binary.
+# Select the bundled mode for any build with:
+#   -m 'antlir//antlir/antlir2/cfg:feature_plugins[bundled]'
+constraint(
+    name = "feature_plugins",
+    default = "dynamic",
+    values = [
+        "bundled",
+        "dynamic",
+    ],
+    visibility = ["PUBLIC"],
+)
+
+# Where the antlir2 toolchain binaries come from: built from source
+# (the default), or from a published prebuilt archive. Select the
+# prebuilt toolchain for any build with:
+#   -m 'antlir//antlir/antlir2/cfg:toolchain_source[prebuilt]'
+constraint(
+    name = "toolchain_source",
+    default = "source",
+    values = [
+        "prebuilt",
+        "source",
+    ],
+    visibility = ["PUBLIC"],
+)
+
 constraint(
     name = "exec_mode",
     default = "prefer-local",
