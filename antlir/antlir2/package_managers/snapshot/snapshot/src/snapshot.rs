@@ -13,6 +13,7 @@ use snapshot_common::Checksums;
 pub(crate) mod blob_status;
 pub(crate) mod buck_files;
 pub(crate) mod buck_target;
+pub(crate) mod garbage_collect;
 pub(crate) mod metadata;
 pub(crate) mod packages;
 pub(crate) mod progress;

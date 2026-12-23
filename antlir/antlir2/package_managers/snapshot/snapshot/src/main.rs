@@ -46,6 +46,9 @@ enum Sub {
     /// Snapshot one or more Buck target patterns end-to-end and rewrite
     /// their BUCK files to use the stored snapshot.
     Snapshot(snapshot::snapshot::Snapshot),
+    /// Delete snapshotted repos, suites or repo sets whose source no
+    /// longer exists.
+    Gc(snapshot::garbage_collect::Gc),
 }
 
 #[fbinit::main]
@@ -108,5 +111,6 @@ async fn do_main(fb: fbinit::FacebookInit) -> Result<()> {
         Sub::BlobStatus(blob_status) => blob_status.run(fb).await,
         Sub::Packages(packages) => packages.run(fb).await,
         Sub::Snapshot(snapshot) => snapshot.run(fb).await,
+        Sub::Gc(gc) => gc.run().await,
     }
 }

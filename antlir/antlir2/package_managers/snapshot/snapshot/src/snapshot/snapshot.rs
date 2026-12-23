@@ -242,11 +242,7 @@ impl Snapshot {
             .unwrap_or_else(|| Utc::now().format("%Y-%m-%d+%H:%M:%S").to_string());
         info!(%timestamp, "snapshot timestamp");
 
-        let project_root = {
-            let current_exe = std::env::current_exe().context("while getting current_exe")?;
-            find_repo_root(current_exe).context("while finding repo root")?
-        };
-        info!(project_root = %project_root.display(), "resolved project root");
+        let project_root = project_root()?;
 
         let bxl_pb = progress::spinner("Running buck2 bxl prepare");
         let config = run_bxl_prepare(BxlPrepareRequest {
@@ -524,19 +520,35 @@ async fn run_bxl_prepare(
     if rewrite_unchanged {
         args.push("--rewrite-unchanged=true".to_owned());
     }
+    run_bxl(buck2, project_root, &args).await
+}
 
+pub(crate) fn project_root() -> Result<PathBuf> {
+    let current_exe = std::env::current_exe().context("while getting current_exe")?;
+    let project_root = find_repo_root(current_exe).context("while finding repo root")?;
+    info!(project_root = %project_root.display(), "resolved project root");
+    Ok(project_root)
+}
+
+/// Spawn `buck2 bxl` and read the JSON config whose path it prints.
+/// Both `prepare` and `gc` talk to the binary this way.
+pub(crate) async fn run_bxl<T: serde::de::DeserializeOwned>(
+    buck2: &Path,
+    project_root: &Path,
+    args: &[String],
+) -> Result<T> {
     let mut cmd = Command::new(buck2);
     cmd.current_dir(project_root);
-    cmd.args(&args);
+    cmd.args(args);
     cmd.stderr(std::process::Stdio::inherit());
     cmd.stdout(std::process::Stdio::piped());
 
     info!(buck2 = %buck2.display(), ?args, "spawning buck2 bxl");
-    let child = cmd.spawn().context("failed to spawn buck2 bxl prepare")?;
+    let child = cmd.spawn().context("failed to spawn buck2 bxl")?;
     let output = child
         .wait_with_output()
         .await
-        .context("failed to wait for buck2 bxl prepare")?;
+        .context("failed to wait for buck2 bxl")?;
     if !output.status.success() {
         // Include truncated stdout for debugging BXL failures
         let stdout_lossy = String::from_utf8_lossy(&output.stdout);
@@ -547,7 +559,7 @@ async fn run_bxl_prepare(
             stdout_lossy.to_string()
         };
         bail!(
-            "buck2 bxl prepare exited with {} stdout: {}",
+            "buck2 bxl exited with {} stdout: {}",
             output.status,
             truncated
         );
@@ -557,7 +569,7 @@ async fn run_bxl_prepare(
     let trimmed = stdout.trim();
     if trimmed.is_empty() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        bail!("buck2 bxl prepare produced no stdout — config path missing. {stderr}");
+        bail!("buck2 bxl produced no stdout — config path missing. {stderr}");
     }
     let config_path = PathBuf::from(trimmed);
 
