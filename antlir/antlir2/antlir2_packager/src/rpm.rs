@@ -314,6 +314,10 @@ AutoProv: {autoprov}
         // absolute RPATH/RUNPATH outside the system lib dirs, including the
         // /usr/local/fbcode ones that fbcode binaries carry.
         spec.push_str("%undefine __brp_check_rpaths\n");
+        // EL10 also runs brp-remove-la-files, which deletes libtool .la files
+        // from the buildroot even though the generated %files still lists
+        // them, so rpmbuild fails with "File not found".
+        spec.push_str("%undefine __brp_remove_la_files\n");
 
         if std::fs::read_dir(layer)
             .context("failed to list layer contents")?
