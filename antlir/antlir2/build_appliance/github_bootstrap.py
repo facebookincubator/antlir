@@ -454,9 +454,38 @@ def verify_rpm(variant: RpmVariant, rootfs: Path) -> None:
     sudo("chroot", str(rootfs), "/bin/mount", "--version")
 
 
-def pack(rootfs: Path, tarball: Path) -> str:
+def verify_tarball(variant: Variant, tarball: Path) -> None:
+    # verify_common checks the rootfs, but the rootfs isn't what
+    # ships. An earlier tar exclude dropped /dev entirely and nothing
+    # noticed, because the directory really was there until packing,
+    # so check the tarball itself as well.
+    listing = subprocess.run(
+        ["tar", "-I", "zstd", "-tf", str(tarball)],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.splitlines()
+    members = set(listing)
+    for directory in appliance_dirs(variant):
+        check(
+            f"./{directory}/" in members,
+            f"tarball is missing dir /{directory}",
+        )
+    contents = [m for m in listing if m.startswith("./dev/") and m != "./dev/"]
+    check(not contents, f"tarball ships /dev contents: {contents}")
+
+
+def pack(variant: Variant, rootfs: Path, tarball: Path) -> str:
     # Archive the *contents* of the rootfs (`./`), not the directory
     # itself, so consumers can extract it straight into a root dir.
+    #
+    # The contents of /dev don't ship: debootstrap fills it with
+    # device nodes that need privileges to extract, and isolation
+    # mounts over it anyway. The empty directory itself does have to
+    # ship, though, because a readonly appliance can't create the
+    # mountpoint on demand. `--exclude dev` took the directory along
+    # with the nodes (along with any nested directory called dev), so
+    # anchor the pattern to the contents.
     sudo(
         "tar",
         "-C",
@@ -465,13 +494,14 @@ def pack(rootfs: Path, tarball: Path) -> str:
         "--xattrs",
         "--acls",
         "--exclude",
-        "dev",
+        "./dev/*",
         "-I",
         "zstd -T0 -19",
         "-cf",
         str(tarball),
         ".",
     )
+    verify_tarball(variant, tarball)
     digest = hashlib.sha256()
     with tarball.open("rb") as f:
         for chunk in iter(lambda: f.read(1024 * 1024), b""):
@@ -522,7 +552,7 @@ def build_appliance(
         verify_rpm(variant, rootfs)
     else:
         raise TypeError(f"unsupported variant: {variant!r}")
-    sha256 = pack(rootfs, tarball)
+    sha256 = pack(variant, rootfs, tarball)
     report(artifact_name, tarball, sha256)
     return tarball
 
