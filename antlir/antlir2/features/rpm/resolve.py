@@ -20,7 +20,9 @@ import sys
 
 import antlir2_dnf_base
 import dnf
+import hawkey
 import libdnf
+import rpm as librpm
 from antlir2_features_rpm_common import (
     AntlirError,
     compute_explicitly_installed_package_names,
@@ -48,6 +50,37 @@ REASON_TO_STRING = {
     if r.startswith("TransactionItemReason_")
 }
 REASON_FROM_STRING = {s: r for r, s in REASON_TO_STRING.items()}
+
+
+def _rpm_fact(pkg, reason):
+    """
+    The facts database's record of one package this transaction installs.
+
+    Repository packages take everything from the repodata dnf resolved
+    against, which is why the resolver loads other.xml: it's the only place
+    a changelog lives outside the .rpm itself, and the planner runs before
+    buck2 has downloaded any of them. A local file's header is right there,
+    so it doesn't need repodata for anything.
+    """
+    # libsolv hands changelogs back oldest first, the reverse of the order
+    # the package's own header and other.xml list them in
+    changelog = "\n".join(entry["text"] for entry in reversed(pkg.changelogs)) or None
+    if pkg.reponame == hawkey.CMDLINE_REPO_NAME:
+        ts = librpm.TransactionSet()
+        ts.setVSFlags(librpm._RPMVSF_NOSIGNATURES | librpm._RPMVSF_NODIGESTS)
+        with open(pkg.localPkg(), "rb") as f:
+            hdr = ts.hdrFromFdno(f.fileno())
+        changelog = "\n".join(hdr[librpm.RPMTAG_CHANGELOGTEXT] or []) or None
+    source_rpm = pkg.sourcerpm
+    if not source_rpm or source_rpm == "(none)":
+        source_rpm = None
+    return {
+        **package_struct(pkg),
+        "changelog": changelog,
+        "size": pkg.installsize,
+        "source_rpm": source_rpm,
+        "reason": REASON_TO_STRING[reason],
+    }
 
 
 def resolve(out, spec, base, local_rpms, explicitly_installed_package_names):
@@ -160,6 +193,16 @@ def resolve(out, spec, base, local_rpms, explicitly_installed_package_names):
     # from the dnf package object itself, so the buck2 side can download
     # the blobs without re-looking anything up in a snapshot index.json
     # (which live or externally snapshotted repos do not have at all).
+    # See some documentation of the different actions here
+    # https://github.com/rpm-software-management/libdnf/blob/3fca06e8b1037f117ba57b5e824ea59a343b44ed/libdnf/transaction/Types.hpp#L60
+    installing = {
+        libdnf.transaction.TransactionItemAction_INSTALL,
+        libdnf.transaction.TransactionItemAction_REINSTALL,
+        libdnf.transaction.TransactionItemAction_DOWNGRADE,
+        libdnf.transaction.TransactionItemAction_OBSOLETE,
+        libdnf.transaction.TransactionItemAction_UPGRADE,
+    }
+    reason_change = libdnf.transaction.TransactionItemAction_REASON_CHANGE
     install = [
         {
             "package": package_struct(p.pkg),
@@ -168,18 +211,50 @@ def resolve(out, spec, base, local_rpms, explicitly_installed_package_names):
             **download_info(p.pkg),
         }
         for p in base.transaction
-        if p.action
-        # See some documentation of the different actions here
-        # https://github.com/rpm-software-management/libdnf/blob/3fca06e8b1037f117ba57b5e824ea59a343b44ed/libdnf/transaction/Types.hpp#L60
-        in {
-            libdnf.transaction.TransactionItemAction_INSTALL,
-            libdnf.transaction.TransactionItemAction_REINSTALL,
-            libdnf.transaction.TransactionItemAction_DOWNGRADE,
-            libdnf.transaction.TransactionItemAction_OBSOLETE,
-            libdnf.transaction.TransactionItemAction_UPGRADE,
-            libdnf.transaction.TransactionItemAction_REASON_CHANGE,
-        }
+        if p.action in installing | {reason_change}
     ]
+    # What this transaction does to the facts database, beyond the removals
+    # below (dnf's remove set already holds the upgraded, obsoleted and
+    # reinstalled packages, not just the erased ones). A reason change
+    # reinstalls nothing and dnf only has the installed package for it, with
+    # no changelog to be had, so it updates the fact the parent recorded
+    # rather than replacing it.
+    facts_add = [
+        _rpm_fact(p.pkg, p.reason) for p in base.transaction if p.action in installing
+    ]
+    reason_changes = {
+        tuple(package_struct(p.pkg).values()): {
+            "package": package_struct(p.pkg),
+            "reason": REASON_TO_STRING[p.reason],
+        }
+        for p in base.transaction
+        if p.action == reason_change
+    }
+    # Asking for a package the parent already has is a no-op to dnf, so it
+    # doesn't appear in the transaction at all. The driver still marks it
+    # user-installed in the history database (otherwise a later removal
+    # would take it out as an unwanted dependency), and the facts have to
+    # say the same thing.
+    settled = {
+        tuple(package_struct(p.pkg).values())
+        for p in base.transaction
+        if p.action in installing
+    } | {tuple(package_struct(p).values()) for p in base.transaction.remove_set}
+    for name in explicitly_installed_package_names:
+        for pkg in (
+            dnf.subject.Subject(name)
+            .get_best_query(base.sack, forms=[hawkey.FORM_NAME])
+            .installed()
+        ):
+            package = package_struct(pkg)
+            if tuple(package.values()) not in settled:
+                reason_changes[tuple(package.values())] = {
+                    "package": package,
+                    "reason": REASON_TO_STRING[
+                        libdnf.transaction.TransactionItemReason_USER
+                    ],
+                }
+    reason_changes = list(reason_changes.values())
 
     with out as o:
         json.dump(
@@ -188,6 +263,8 @@ def resolve(out, spec, base, local_rpms, explicitly_installed_package_names):
                     "install": install,
                     "remove": [package_struct(p) for p in base.transaction.remove_set],
                     "module_enable": module_enable,
+                    "facts_add": facts_add,
+                    "reason_changes": reason_changes,
                 }
             },
             o,
@@ -207,6 +284,11 @@ def resolve(out, spec, base, local_rpms, explicitly_installed_package_names):
 def base_init(spec):
     base = dnf_base(spec)
     antlir2_dnf_base.add_repos(base=base, repos_dir=spec["repos"])
+    # Changelogs for the facts database live in other.xml, which dnf skips
+    # unless it's asked for it. Only the resolver needs them, so the driver
+    # doesn't pay to parse it again when it installs.
+    for repo in base.repos.iter_enabled():
+        repo.load_metadata_other = True
 
     # Load .solv files to determine available repos and rpms. This will re-parse
     # repomd.xml, but does not require re-loading all the other large xml blobs,

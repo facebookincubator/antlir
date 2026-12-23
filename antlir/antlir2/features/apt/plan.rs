@@ -43,6 +43,8 @@ struct Args {
     base_variant: String,
     #[clap(long)]
     out: PathBuf,
+    #[clap(long)]
+    facts_out: PathBuf,
 }
 
 fn main() -> Result<()> {
@@ -74,7 +76,7 @@ fn main() -> Result<()> {
         driver_cmd: args.resolve_cmd,
         source_date_epoch: None,
     };
-    let (tx, dpkg_status_out) = apt
+    let (tx, dpkg_status_out, facts) = apt
         .plan(DriverContext::plan(
             args.label,
             args.build_appliance,
@@ -87,6 +89,10 @@ fn main() -> Result<()> {
 
     let out = BufWriter::new(File::create(&args.out).context("while creating output file")?);
     serde_json::to_writer(out, &tx).context("while serializing plan")?;
+
+    let facts_out =
+        BufWriter::new(File::create(&args.facts_out).context("while creating facts output file")?);
+    serde_json::to_writer(facts_out, &facts).context("while serializing facts update")?;
 
     if let Some(out_path) = &args.dpkg_status_out {
         let status = dpkg_status_out.as_deref().unwrap_or("");

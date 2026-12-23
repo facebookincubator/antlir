@@ -37,6 +37,38 @@ def _is_required(pkg) -> bool:
     return str(candidate.record.get("Priority", "")).lower() == "required"
 
 
+def _installed_package(pkg) -> dict | None:
+    """The version of `pkg` the parent has, if it has one"""
+    installed = pkg.installed
+    if installed is None:
+        return None
+    arch = getattr(installed, "architecture", "") or ""
+    if not arch:
+        try:
+            arch = pkg.architecture
+            # In some versions, architecture is a method
+            if callable(arch):
+                arch = arch()
+        except Exception:
+            arch = ""
+    return {"name": pkg.name, "version": installed.version, "arch": str(arch)}
+
+
+def _deb_fact(pkg, candidate) -> dict:
+    """The facts database's record of one package this transaction installs"""
+    record = candidate.record
+    installed_size = record.get("Installed-Size") if record else None
+    return {
+        "name": pkg.name,
+        "version": candidate.version,
+        "arch": candidate.architecture,
+        "source": (record.get("Source") or None) if record else None,
+        "installed_size": int(installed_size)
+        if installed_size and str(installed_size).isdigit()
+        else None,
+    }
+
+
 def _essential_dependencies(changes) -> set[str]:
     """
     Packages in the transaction that satisfy an Essential package's
@@ -420,6 +452,8 @@ def main() -> int:
 
         install_list = []
         remove_list = []
+        facts_add = []
+        facts_remove = []
 
         # Unpack Essential packages first, mirroring dpkg: base-files (and
         # other essentials) own paths like the merged-/usr alias symlinks
@@ -473,23 +507,20 @@ def main() -> int:
                         "archive": distribution,
                     }
                 )
+                facts_add.append(_deb_fact(pkg, candidate))
+                # apt reports an upgrade as one package rather than a removal
+                # and an install, but the old version's fact still has to go
+                previous = _installed_package(pkg)
+                if previous is not None:
+                    facts_remove.append(previous)
             elif pkg.marked_delete:
-                installed = pkg.installed
-                pkg_arch = ""
-                try:
-                    pkg_arch = pkg.architecture
-                    # In some versions, architecture is a method
-                    if callable(pkg_arch):
-                        pkg_arch = pkg_arch()
-                except Exception:
-                    pass
-                remove_list.append(
-                    {
-                        "name": pkg.name,
-                        "version": installed.version if installed else "",
-                        "arch": str(pkg_arch),
-                    }
-                )
+                installed = _installed_package(pkg) or {
+                    "name": pkg.name,
+                    "version": "",
+                    "arch": "",
+                }
+                remove_list.append(installed)
+                facts_remove.append(installed)
 
         # Compute the resulting dpkg status after the transaction.
         # This is used by child layers via supplements so they don't need
@@ -532,6 +563,8 @@ def main() -> int:
                     "dpkg_status": dpkg_status_out,
                     "unpack": unpack_order,
                     "configure": configure_order,
+                    "facts_add": facts_add,
+                    "facts_remove": facts_remove,
                 }
             },
             sys.stdout,
