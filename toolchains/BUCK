@@ -94,23 +94,6 @@ download_rust_toolchain(
     visibility = ["PUBLIC"],
 )
 
-# The build appliance each OS builds its images with (antlir//antlir/antlir2/os:oses.bzl)
-[
-    alias(
-        name = "build-appliance-" + os,
-        actual = "antlir//flavor/{}:build-appliance".format(os),
-        visibility = ["PUBLIC"],
-    )
-    for os in ["centos9", "centos10", "debian-trixie", "ubuntu-noble", "ubuntu-stonking"]
-]
-
-# The build appliance package rules package with (antlir//antlir/antlir2/antlir2_packager:packager-appliance)
-alias(
-    name = "packager-appliance",
-    actual = "antlir//antlir/antlir2/antlir2_packager:packager-appliance.impl",
-    visibility = ["PUBLIC"],
-)
-
 # bindgen for rust_bindgen_library, with the host's libclang. A repository
 # that pins libclang wraps this with it.
 alias(

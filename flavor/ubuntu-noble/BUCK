@@ -4,9 +4,9 @@ load("//antlir/bzl:build_defs.bzl", "http_archive")
 http_archive(
     name = "build-appliance.tar.zst",
     urls = [
-        "https://github.com/facebookincubator/antlir/releases/download/bootstrap-build-appliance-2/build-appliance-ubuntu-noble-amd64.tar.zst",
+        "https://github.com/facebookincubator/antlir/releases/download/bootstrap-build-appliance-3/build-appliance-ubuntu-noble-amd64.tar.zst",
     ],
-    sha256 = "893d2ea4ac38b3c252e338530337ae4cbbd37a888875e6284af77715421d1be5",
+    sha256 = "34ffef85717dcf1e6de5277202f2f4b3dbdc14b5f419677fec6f6576cfbb6542",
 )
 
 build_appliance(

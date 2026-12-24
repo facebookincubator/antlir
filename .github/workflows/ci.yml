@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   buck:
-    runs-on: ubuntu-26.04
+    runs-on: 16-core-ubuntu
     steps:
       - uses: actions/checkout@v7
         with:
@@ -41,11 +41,28 @@ jobs:
         with:
           path: ${{ runner.temp }}/apt-archives/*.deb
           key: ${{ steps.apt-cache.outputs.cache-primary-key }}
+      # antlir2 mounts the build's own cgroup, as seen through a cgroup
+      # namespace, at /sys/fs/cgroup, and some rpm scriptlets create
+      # cgroups there. That works in a systemd user session, which comes
+      # with a delegated cgroup, but the runner sits in a root-owned one
+      # that the build's fake root can't write to. Give the runner user a
+      # delegated cgroup of its own instead. Every step that runs buck2
+      # moves its shell into it first, because the daemon, and therefore
+      # every build, stays in whatever cgroup it happened to start in.
+      - name: Delegate a cgroup to the runner user
+        run: |
+          sudo mkdir -p /sys/fs/cgroup/antlir2
+          sudo chown "$(id -u):$(id -g)" \
+            /sys/fs/cgroup/antlir2 \
+            /sys/fs/cgroup/antlir2/cgroup.procs \
+            /sys/fs/cgroup/antlir2/cgroup.threads \
+            /sys/fs/cgroup/antlir2/cgroup.subtree_control
       - name: Test target graph
         # GitHub runners have no Watchman; use the filesystem crawler instead
         # of the watchman file watcher from .buckconfig (--config does not
         # reach daemon startup, so append the override to .buckconfig).
         run: |
+          echo $$ | sudo tee /sys/fs/cgroup/antlir2/cgroup.procs > /dev/null
           printf '\n[buck2]\nfile_watcher = fs_hash_crawler\n' >> .buckconfig
           ./buck2 bxl //ci:test_target_graph.bxl:test_target_graph -- --eval_only true
       - name: Set up working volume
@@ -62,6 +79,10 @@ jobs:
             sudo usermod --add-subgids 100000-165535 "$(id -un)"
           fi
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - name: Test apt features
+      - name: Test features
         run: |
-          ./buck2 test //antlir/antlir2/features/apt/tests: --exclude disabled
+          echo $$ | sudo tee /sys/fs/cgroup/antlir2/cgroup.procs > /dev/null
+          ./buck2 test \
+            //antlir/antlir2/features/apt/... \
+            //antlir/antlir2/features/rpm/tests/... \
+            --exclude disabled \

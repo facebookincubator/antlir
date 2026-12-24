@@ -19,6 +19,7 @@ flavor.dnf(
     # Generated RPM snapshots are unavailable in OSS; use the empty set (eval-only CI).
     default_repo_set = ":empty-repo-set",
     default_versionlock = "//antlir/antlir2/package_managers/dnf/build_appliance:empty-dnf-versionlock.json",
+    os = "//antlir/antlir2/os:centos9",
     visibility = ["PUBLIC"],
 )
 
@@ -26,15 +27,15 @@ http_archive(
     name = "build-appliance.tar.zst",
     urls = select({
         "ovr_config//cpu:arm64": [
-            "https://github.com/facebookincubator/antlir/releases/download/bootstrap-build-appliance-2/build-appliance-centos9-aarch64.tar.zst",
+            "https://github.com/facebookincubator/antlir/releases/download/bootstrap-build-appliance-3/build-appliance-centos9-aarch64.tar.zst",
         ],
         "ovr_config//cpu:x86_64": [
-            "https://github.com/facebookincubator/antlir/releases/download/bootstrap-build-appliance-2/build-appliance-centos9-x86_64.tar.zst",
+            "https://github.com/facebookincubator/antlir/releases/download/bootstrap-build-appliance-3/build-appliance-centos9-x86_64.tar.zst",
         ],
     }),
     sha256 = select({
-        "ovr_config//cpu:arm64": "3a07d4ba7bb4efd233355068bb5e2a32b3c3dad40c2685f5e05c516011bbfd05",
-        "ovr_config//cpu:x86_64": "72587c2748da682b336a8483bd93d71f0106a810a808a50be1e0902c3539aabf",
+        "ovr_config//cpu:arm64": "6d653a63876c9a161df17bd6ec8ade687fd0bbc153ca7b1b8d3fbcc5e8b392e3",
+        "ovr_config//cpu:x86_64": "e6abaad02b9b6fb5cf352c51c2571140495496a88fd46b8162be9a25f02f0f3e",
     }),
 )
 
