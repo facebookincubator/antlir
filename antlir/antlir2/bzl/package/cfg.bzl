@@ -9,7 +9,7 @@ load("//antlir/antlir2/bzl/image:cfg.bzl", "build_appliance_refs", "build_applia
 load("//antlir/bzl:oss_shim.bzl", fb_cfg_attrs = "empty_dict", fb_refs = "empty_dict", fb_transition = "ret_none") # @oss-enable
 # @oss-disable[end= ]: load("//antlir/antlir2/bzl/image/facebook:fb_cfg.bzl", "fb_refs", "fb_transition")
 load("//antlir/antlir2/cfg/systemd:defs.bzl", "systemd_cfg")
-load("//antlir/antlir2/os:cfg.bzl", "os_transition", "os_transition_refs")
+load("//antlir/antlir2/os:cfg.bzl", "flavor_transition", "os_transition", "os_transition_refs")
 load("//antlir/bzl:internal_external.bzl", "is_facebook")
 
 # Let the layer be configured by the same configuration attrs in image.layer
@@ -20,7 +20,14 @@ layer_attrs = {
 def _package_cfg_impl(platform: PlatformInfo, refs: struct, attrs: struct) -> PlatformInfo:
     constraints = platform.configuration.constraints
 
-    if attrs.default_os:
+    if attrs.default_flavor:
+        constraints = flavor_transition(
+            default_flavor = attrs.default_flavor,
+            refs = refs,
+            constraints = constraints,
+            overwrite = False,
+        )
+    elif attrs.default_os:
         constraints = os_transition(
             default_os = attrs.default_os,
             refs = refs,

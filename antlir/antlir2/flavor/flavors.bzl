@@ -81,6 +81,17 @@ def _impl(ctx: AnalysisContext) -> list[Provider]:
         sub_targets[name] = _constraint_providers(flavor) + [TransitionInfo(impl = transitions.alias)]
         sub_targets[name + "/transition/alias"] = [TransitionInfo(impl = transitions.alias)]
         sub_targets[name + "/transition/layer"] = [TransitionInfo(impl = transitions.layer)]
+
+        # Everything configuring a target for this flavor sets, for the
+        # old cfg transitions that still read a default_flavor name. The
+        # flavor subtarget above stays flavor-only, so selects on it
+        # don't also have to match family or package manager.
+        full = dict(configuration[ConfigurationInfo].constraints)
+        full[label] = flavor
+        sub_targets[name + "/configuration"] = [
+            DefaultInfo(),
+            ConfigurationInfo(constraints = full, values = {}),
+        ]
     sub_targets["default"] = sub_targets["none"]
     return [
         DefaultInfo(sub_targets = sub_targets),

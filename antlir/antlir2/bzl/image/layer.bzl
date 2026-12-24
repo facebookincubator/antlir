@@ -32,7 +32,7 @@ load(
     "//antlir/antlir2/features/mount:mount.bzl",
     "DefaultMountpointInfo",
 )
-load("//antlir/antlir2/os:package.bzl", "get_default_os_for_package")
+load("//antlir/antlir2/os:package.bzl", "get_default_flavor_for_package", "get_default_os_for_package")
 # @oss-disable[end= ]: load("//antlir/antlir2/os/facebook:package.bzl", "get_default_rou_for_package")
 load("//antlir/antlir2/package_managers/yum:repo.bzl", "YumRepoInfo", "YumRepoSetInfo")
 load("//antlir/bzl:build_defs.bzl", "config", "get_visibility")
@@ -692,6 +692,7 @@ def layer(
     features = [],
     parent_layer: str | Select | None = None,
     default_os: str | None = None,
+    default_flavor: str | None = None,
     default_rou: str | None = None,
     rootless: bool | None = None,
     compatible_with_os: list[str] | Select | None = None,
@@ -721,8 +722,8 @@ def layer(
     # but this should be a narrow use case mainly limited to antlir-owned macros.
     if implicit_layer_reason:
         kwargs["labels"] = kwargs.pop("labels", []) + ["antlir2-implicit-layer=" + implicit_layer_reason]
-        if default_os or default_rou:
-            fail("implicit layers must not set default_os or default_rou")
+        if default_os or default_flavor or default_rou:
+            fail("implicit layers must not set default_os, default_flavor or default_rou")
         kwargs["flavor"] = selects.apply(
             expect_non_none(parent_layer, msg = "parent_layer required for implicit layers"),
             lambda parent_layer: parent_layer + "[flavor]",
@@ -732,9 +733,11 @@ def layer(
     force_flavor = kwargs.pop("force_flavor", None)
     if force_flavor:
         kwargs["flavor"] = force_flavor
-        if default_os or default_rou:
-            fail("force_flavor layers must not set default_os or default_rou")
+        if default_os or default_flavor or default_rou:
+            fail("force_flavor layers must not set default_os, default_flavor or default_rou")
 
+    if not implicit_layer_reason and not force_flavor:
+        default_flavor = default_flavor or get_default_flavor_for_package()
     default_os = default_os or get_default_os_for_package()
 
     # The transition can't read a dep, so record here whether this layer
@@ -829,6 +832,7 @@ def layer(
         name = name,
         parent_layer = parent_layer,
         default_os = default_os,
+        default_flavor = default_flavor,
         # @oss-disable[end= ]: default_rou = default_rou or get_default_rou_for_package(),
         rootless = rootless,
         visibility = get_visibility(visibility),

@@ -11,7 +11,7 @@ load("//antlir/antlir2/bzl/image:cfg.bzl", "cfg_attrs")
 # @oss-disable[end= ]: load("//antlir/antlir2/bzl/image/facebook:fb_cfg.bzl", "fb_refs", "fb_transition")
 load("//antlir/antlir2/cfg/llvm:defs.bzl", "llvm_cfg")
 load("//antlir/antlir2/cfg/systemd:defs.bzl", "systemd_cfg")
-load("//antlir/antlir2/os:cfg.bzl", "os_transition", "os_transition_refs")
+load("//antlir/antlir2/os:cfg.bzl", "flavor_transition", "os_transition", "os_transition_refs")
 load("//antlir/bzl:build_defs.bzl", "get_visibility")
 load("//antlir/bzl:internal_external.bzl", "is_facebook")
 load("//antlir/bzl:oss_shim.bzl", fb_transition = "ret_none") # @oss-enable
@@ -19,7 +19,14 @@ load("//antlir/bzl:oss_shim.bzl", fb_transition = "ret_none") # @oss-enable
 def _transition_impl(platform: PlatformInfo, refs: struct, attrs: struct) -> PlatformInfo:
     constraints = platform.configuration.constraints
 
-    if attrs.default_os:
+    if attrs.default_flavor:
+        constraints = flavor_transition(
+            default_flavor = attrs.default_flavor,
+            refs = refs,
+            constraints = constraints,
+            overwrite = True,
+        )
+    elif attrs.default_os:
         constraints = os_transition(
             default_os = attrs.default_os,
             refs = refs,
@@ -100,9 +107,19 @@ _configured_alias = rule(
 
 _antlir2_configured_alias_macro = rule_with_default_target_platform(_configured_alias)
 
-def antlir2_configured_alias(*, name: str, default_os: str | Select | None = None, rootless: bool | None = None, visibility: list[str] | None = None, **kwargs):
+def antlir2_configured_alias(
+    *,
+    name: str,
+    default_os: str | Select | None = None,
+    default_flavor: str | None = None,
+    rootless: bool | None = None,
+    visibility: list[str] | None = None,
+    **kwargs,
+):
     if rootless == None:
         rootless = get_antlir2_rootless()
     if not rootless:
         kwargs["labels"] = selects.apply(kwargs.pop("labels", []), lambda labels: list(labels) + ["uses_sudo"])
-    _antlir2_configured_alias_macro(name = name, default_os = default_os, rootless = rootless, visibility = get_visibility(visibility), **kwargs)
+    _antlir2_configured_alias_macro(
+        name = name, default_os = default_os, default_flavor = default_flavor, rootless = rootless, visibility = get_visibility(visibility), **kwargs
+    )
