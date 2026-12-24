@@ -90,6 +90,7 @@ load("//antlir/antlir2/features/test_only_features/supplements:supplements.bzl",
 load("//antlir/antlir2/features/test_only_features/trace:trace.bzl", "trace_rule")
 load("//antlir/antlir2/features/user:user.bzl", "user_rule")
 load("//antlir/antlir2/features/usermod:usermod.bzl", "usermod_rule")
+load("//antlir/antlir2/os:package.bzl", "get_default_os_for_package")
 load("//antlir/bzl:build_defs.bzl", "config")
 load("//antlir/bzl:flatten.bzl", "flatten")
 load("//antlir/bzl:internal_external.bzl", "is_facebook")
@@ -347,7 +348,7 @@ def feature_attrs(features) -> dict[str, typing.Any]:
         "features": features,
     }
 
-def feature(name: str, features, visibility = None, **kwargs):
+def feature(name: str, features, visibility = None, default_os: str | None = None, **kwargs):
     """
     Create a target representing a collection of one or more image features.
 
@@ -355,6 +356,8 @@ def feature(name: str, features, visibility = None, **kwargs):
         - inline (aka unnamed) features created with macros like `install()`
         - labels referring to other `feature` targets
     """
+    default_os = default_os or get_default_os_for_package()
+
     attrs = feature_attrs(features)
     if "default_target_platform" not in kwargs:
         kwargs["default_target_platform"] = config.get_platform_for_current_buildfile().target_platform
@@ -371,7 +374,7 @@ def feature(name: str, features, visibility = None, **kwargs):
     if native.host_info().arch.is_aarch64:
         kwargs.setdefault("exec_compatible_with", ["ovr_config//cpu:arm64"])
 
-    return feature_rule(name = name, visibility = visibility, **kwargs)
+    return feature_rule(name = name, visibility = visibility, default_os = default_os, **kwargs)
 
 def reduce_features(features: list[feature_record | typing.Any]) -> list[feature_record | typing.Any]:
     """

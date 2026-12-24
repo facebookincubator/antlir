@@ -167,16 +167,16 @@ _download_debs = dynamic_actions(
     },
 )
 
-def apt_planner(*, plan: Dependency, resolve_cmd: RunInfo, suite: Dependency | None) -> Planner:
+def apt_planner(*, plan: Dependency, resolve_cmd: RunInfo, suite: Dependency | None, flavor: Dependency) -> Planner:
     return Planner(
         fn = _plan_fn,
         parent_layer_contents = False,
-        build_appliance = True,
         dnf = False,
+        build_appliance = True,
         label = True,
-        flavor = True,
         target_arch = True,
         kwargs = {
+            "flavor": flavor[FlavorInfo],
             "plan": plan,
             "resolve_cmd": resolve_cmd,
             "suite": suite,
