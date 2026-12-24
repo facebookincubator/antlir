@@ -34,7 +34,7 @@
     target_platform_detector_spec = target:antlir//...->prelude//platforms:default target:shim//...->prelude//platforms:default
 
 [project]
-    ignore = antlir2-out, .git, .sl
+    ignore = antlir2-out, .git, .sl, consumer_test
 
 [buck2]
     file_watcher = watchman

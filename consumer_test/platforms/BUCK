@@ -1,0 +1,12 @@
+load(":host.bzl", "host_platform")
+
+oncall("antlir_oss")
+
+host_platform(
+    name = "host",
+    constraints = [
+        "prelude//platforms:may_run_local",
+        "prelude//platforms:runs_only_local",
+    ],
+    visibility = ["PUBLIC"],
+)
