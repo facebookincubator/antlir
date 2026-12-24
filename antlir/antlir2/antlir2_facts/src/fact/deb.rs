@@ -28,11 +28,15 @@ pub struct Deb {
 #[fact_impl("antlir2_facts::fact::deb::Deb")]
 impl Fact for Deb {
     fn key(&self) -> Key {
-        format!("{}:{}:{}", self.name, self.version, self.arch).into()
+        Self::key_for(&self.name, &self.version, &self.arch)
     }
 }
 
 impl Deb {
+    pub fn key_for(name: &str, version: &str, arch: &str) -> Key {
+        format!("{name}:{version}:{arch}").into()
+    }
+
     pub fn name(&self) -> &str {
         &self.name
     }

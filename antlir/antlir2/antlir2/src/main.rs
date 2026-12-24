@@ -99,6 +99,7 @@ impl LogArgs {
 enum Subcommand {
     Compile(cmd::Compile),
     Depgraph(cmd::Depgraph),
+    ApplyFacts(cmd::ApplyFacts),
     #[clap(subcommand)]
     CadStack(cmd::CadStack),
 }
@@ -138,6 +139,7 @@ fn main() -> Result<()> {
     let result = match args.subcommand {
         Subcommand::Compile(x) => x.run(rootless),
         Subcommand::Depgraph(x) => x.run(),
+        Subcommand::ApplyFacts(x) => x.run(),
         Subcommand::CadStack(x) => x.run(rootless),
     };
     if let Err(e) = result {
