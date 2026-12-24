@@ -1,0 +1,23 @@
+load("//antlir/bzl:build_defs.bzl", "write_file")
+load(":incoming_transition_alias.bzl", "incoming_transition_alias")
+
+oncall("antlir")
+
+write_file(
+    name = "flavor-name.txt",
+    out = "flavor-name.txt",
+    content = [
+        select({
+            "//antlir/antlir2/flavor:flavors[centos9]": "centos9",
+            "//antlir/antlir2/flavor:flavors[none]": "none",
+        })
+    ],
+)
+
+# CentOS rather than none, because none is the constraint default and would
+# pass even if the transition did nothing.
+incoming_transition_alias(
+    name = "flavor-name",
+    actual = ":flavor-name.txt",
+    incoming_transition = "//antlir/antlir2/flavor:flavors[centos9/transition/layer]",
+)

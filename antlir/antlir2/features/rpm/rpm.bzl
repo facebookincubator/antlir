@@ -8,7 +8,9 @@ load("//antlir/antlir2/bzl:selects.bzl", "selects")
 load(
     "//antlir/antlir2/bzl:types.bzl",
     "BuildApplianceInfo",  # @unused Used as type
+    "FlavorInfo",
 )
+load("//antlir/antlir2/bzl/flavor:registry.bzl", "configured_flavor_alias")
 load(
     "//antlir/antlir2/features:feature_info.bzl",
     "FeatureAnalysis",
@@ -34,6 +36,10 @@ def _looks_like_label(s: str) -> bool:
 # TODO(vmagro): there are enough broken Controll's that this needs to be
 # temporarily turned off again
 VERSIONLOCK_HARD_ENFORCE_SELECT = False
+
+# Every rpm feature depends on the configured flavor for its repos and
+# pins, the same way apt gets its default suite
+_FLAVOR = configured_flavor_alias()
 
 def _install_common(
     action: str,
@@ -80,7 +86,7 @@ def _install_common(
         unnamed_deps_or_srcs = deps
 
     # yum_repos can be a select or list
-    deps_dict = {}
+    deps_dict = {"flavor": _FLAVOR}
     if yum_repos:
         deps_dict["yum_repos"] = yum_repos
 
@@ -93,7 +99,7 @@ def _install_common(
         }
         if subjects_src
         else None,
-        deps = deps_dict if deps_dict else None,
+        deps = deps_dict,
         kwargs = {
             "action": action,
             "subjects": subjects,
@@ -180,6 +186,7 @@ def rpms_remove_if_exists(*, rpms: list[str | Select] | Select):
     return ParseTimeFeature(
         feature_type = "rpm",
         plugin = "antlir//antlir/antlir2/features/rpm:rpm",
+        deps = {"flavor": _FLAVOR},
         kwargs = {
             "action": "remove_if_exists",
             "subjects": rpms,
@@ -210,6 +217,7 @@ def rpms_remove(*, rpms: list[str | Select] | Select):
     return ParseTimeFeature(
         feature_type = "rpm",
         plugin = "antlir//antlir/antlir2/features/rpm:rpm",
+        deps = {"flavor": _FLAVOR},
         kwargs = {
             "action": "remove",
             "subjects": rpms,
@@ -234,6 +242,7 @@ def dnf_module_enable(*, name: str | Select, stream: str | Select):
     return ParseTimeFeature(
         feature_type = "rpm",
         plugin = "antlir//antlir/antlir2/features/rpm:rpm",
+        deps = {"flavor": _FLAVOR},
         kwargs = {
             "action": "module_enable",
             "subjects": [
@@ -312,6 +321,7 @@ def _impl(ctx: AnalysisContext) -> list[Provider]:
             planner = rpm_planner(
                 plan = ctx.attrs.plan,
                 resolve_cmd = ctx.attrs.resolve[RunInfo],
+                flavor = ctx.attrs.flavor,
                 versionlock_hard_enforce = ctx.attrs.versionlock_hard_enforce,
                 yum_repos = ctx.attrs.yum_repos,
             ),
@@ -329,6 +339,7 @@ rpms_rule = new_feature_rule(
         # live with slower aarch64 builds until dnf5 is the only thing we
         # support
         "driver": attrs.dep(providers = [RunInfo]),
+        "flavor": attrs.dep(providers = [FlavorInfo]),
         "plan": attrs.exec_dep(providers = [RunInfo]),
         "resolve": attrs.dep(providers = [RunInfo]),
         "subjects": attrs.list(attrs.string()),

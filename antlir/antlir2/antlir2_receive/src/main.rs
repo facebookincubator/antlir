@@ -40,11 +40,6 @@ pub(crate) struct Receive {
     force_root_ownership: bool,
     #[clap(long)]
     facts_db_out: PathBuf,
-    #[clap(long)]
-    build_appliance: Option<PathBuf>,
-    #[clap(long)]
-    /// Package manager used by the image OS
-    package_manager: String,
     #[clap(subcommand)]
     format: FormatCmd,
 }
@@ -201,8 +196,6 @@ impl Receive {
         antlir2_facts::update_db::sync_db_with_layer()
             .db(&self.facts_db_out)
             .layer(subvol.path())
-            .maybe_build_appliance(self.build_appliance.as_deref())
-            .package_manager(&self.package_manager)
             .call()
             .context("while updating facts db with layer contents")?;
 

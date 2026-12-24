@@ -1,0 +1,64 @@
+load("//antlir/antlir2/bzl/flavor:defs.bzl", "flavor")
+load("//antlir/antlir2/bzl/image:build_appliance.bzl", "build_appliance")
+load("//antlir/antlir2/bzl/image:defs.bzl", "image")
+load("//antlir/antlir2/bzl/package:defs.bzl", "package")
+load("//antlir/antlir2/package_managers/yum:repo.bzl", "repo", "repo_set")
+load("//antlir/bzl:build_defs.bzl", "buck_genrule", "http_archive")
+
+flavor.dnf(
+    name = "eln",
+    build_appliance = "antlir//flavor/centos10:build-appliance",
+    default_repo_set = ":default-repo-set",
+    default_versionlock = "//antlir/antlir2/package_managers/dnf/build_appliance:empty-dnf-versionlock.json",
+    os = "//antlir/antlir2/os:eln",
+    visibility = ["PUBLIC"],
+)
+
+http_archive(
+    name = "build-appliance.tar.zst",
+    # TODO(vmagro): make an ELN build appliance instead of piggy-backing on centos10
+    urls = select({
+        "ovr_config//cpu:arm64": [
+            "https://github.com/facebookincubator/antlir/releases/download/bootstrap-build-appliance-3/build-appliance-centos10-aarch64.tar.zst",
+        ],
+        "ovr_config//cpu:x86_64": [
+            "https://github.com/facebookincubator/antlir/releases/download/bootstrap-build-appliance-3/build-appliance-centos10-x86_64.tar.zst",
+        ],
+    }),
+    sha256 = select({
+        "ovr_config//cpu:arm64": "ccf5c41f25dfc15c2b0cf2bd4faccba6938456122dc2d52f8af62d19e1c69f6e",
+        "ovr_config//cpu:x86_64": "b0a392125ed204e119bec2147703039d36b6390cb99d318ccfc4ab5803000490",
+    }),
+)
+
+build_appliance(
+    name = "build-appliance",
+    src = ":build-appliance.tar.zst",
+    visibility = ["PUBLIC"],
+)
+
+# TODO: build the build appliance self-hosting using antlir2 itself
+
+repo(
+    name = "BaseOS",
+    baseurl = "https://mirror.facebook.net/fedora/eln/BaseOS/{arch}/os"
+)
+
+repo(
+    name = "AppStream",
+    baseurl = "https://mirror.facebook.net/fedora/eln/AppStream/{arch}/os"
+)
+
+repo(
+    name = "Extras",
+    baseurl = "https://mirror.facebook.net/fedora/eln/Extras/{arch}/os"
+)
+
+repo_set(
+    name = "default-repo-set",
+    repos = [
+        ":BaseOS",
+        ":AppStream",
+        ":Extras",
+    ]
+)

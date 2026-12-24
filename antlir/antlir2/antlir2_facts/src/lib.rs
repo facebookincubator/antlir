@@ -12,6 +12,7 @@
 use std::os::unix::ffi::OsStrExt;
 #[cfg(unix)]
 use std::os::unix::ffi::OsStringExt;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::path::PathBuf;
 
@@ -28,6 +29,7 @@ pub use fact::Fact;
 pub mod update_db;
 
 use crate::fact::FactKind;
+use crate::fact::FactsUpdate;
 use crate::fact::Generic;
 extern crate self as antlir2_facts;
 
@@ -39,6 +41,10 @@ pub enum Error {
     Json(#[from] serde_json::Error),
     #[error("failure to populate facts db from layer: {0}")]
     Populate(anyhow::Error),
+    #[error("fact key is not valid UTF-8, so it cannot be written as JSON: {0}")]
+    NonUtf8Key(#[from] std::string::FromUtf8Error),
+    #[error("an update to a fact must be a JSON object of fields to change, got {0}")]
+    InvalidFactUpdate(serde_json::Value),
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -58,6 +64,15 @@ impl RwDatabase {
         let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         Self::rw_db_pragmas(&db)?;
         Ok(Self { db })
+    }
+
+    /// Copy a database to a new path, writable there. The input is a buck
+    /// artifact, so it may well be read-only, and a plain copy would keep
+    /// that mode and refuse every write.
+    pub fn copy(input: &Path, output: &Path) -> std::io::Result<()> {
+        std::fs::copy(input, output)?;
+        std::fs::set_permissions(output, std::fs::Permissions::from_mode(0o644))?;
+        Ok(())
     }
 
     /// Create a new empty database.
@@ -282,6 +297,39 @@ impl<'db> Transaction<'db> {
         Ok(num_rows > 0)
     }
 
+    /// Apply a planner's facts update. Removals go first and updates last,
+    /// so a fact that's both removed and added again (a reinstalled package
+    /// is in a transaction as both) ends up present, with the new fields.
+    pub fn apply_facts_update(&mut self, update: &FactsUpdate) -> Result<()> {
+        for fact in update.remove() {
+            self.tx.execute(
+                "DELETE FROM facts WHERE kind=? AND key=?",
+                (fact.ty(), fact.key().as_ref()),
+            )?;
+        }
+        for fact in update.add() {
+            self.insert_generic(fact)?;
+        }
+        for fact in update.update() {
+            let fields = serde_json::to_string(fact.value())?;
+            // json_patch merges the fields into the fact's value and leaves
+            // every other field, and the type and key around it, as they were.
+            let num_rows = self.tx.execute(
+                "UPDATE facts SET value=json_patch(value, json_object('value', json(?3))) \
+                 WHERE kind=?1 AND key=?2",
+                (fact.ty(), fact.key().as_ref(), fields),
+            )?;
+            if num_rows == 0 {
+                tracing::warn!(
+                    "no {} fact with key {:?} to update",
+                    fact.ty(),
+                    String::from_utf8_lossy(fact.key().as_ref()),
+                );
+            }
+        }
+        Ok(())
+    }
+
     pub fn all_keys<F>(&self) -> Result<KeyIter>
     where
         F: Fact + FactKind,
@@ -421,6 +469,7 @@ mod tests {
     use super::*;
     use crate::fact::dir_entry::DirEntry;
     use crate::fact::dir_entry::FileCommon;
+    use crate::fact::user::Group;
     use crate::fact::user::User;
 
     impl RwDatabase {
@@ -500,5 +549,100 @@ mod tests {
         assert_eq!(entries[0].path(), Path::new("/foo/bar"));
         assert_eq!(entries[1].path(), Path::new("/foo/baz"));
         assert_eq!(entries[2].path(), Path::new("/foo/baz/qux"));
+    }
+
+    #[test]
+    #[traced_test]
+    fn facts_update_adds_removes_and_updates() {
+        let mut db = Database::new_test_db();
+        db.insert(&User::new("alice", 1)).expect("insert alice");
+        db.insert(&User::new("bob", 2)).expect("insert bob");
+        db.insert(&Group::new("staff", 3, ["alice"]))
+            .expect("insert staff");
+
+        let mut update = FactsUpdate::default();
+        // bob is removed and added again in one update, the way a
+        // reinstalled package appears in a transaction
+        update
+            .remove_key::<User>(User::key("alice"))
+            .expect("remove alice");
+        update
+            .remove_key::<User>(User::key("bob"))
+            .expect("remove bob");
+        update
+            .add_fact(&User::new("bob", 20))
+            .expect("add bob again");
+        update.add_fact(&User::new("carol", 4)).expect("add carol");
+        // only the id changes, the members aren't the planner's to know
+        update
+            .update_fact::<Group>(Group::key("staff"), serde_json::json!({"id": 30}))
+            .expect("update staff");
+        update
+            .update_fact::<Group>(Group::key("nobody"), serde_json::json!({"id": 0}))
+            .expect("updating a missing fact is still a valid update");
+
+        // through JSON, since that's how a planner hands it over
+        let update: FactsUpdate =
+            serde_json::from_str(&serde_json::to_string(&update).expect("facts update serializes"))
+                .expect("facts update deserializes");
+        let mut tx = db.transaction().expect("transaction");
+        tx.apply_facts_update(&update).expect("apply update");
+        tx.commit().expect("commit");
+
+        assert!(
+            db.get::<User>(User::key("alice"))
+                .expect("get alice")
+                .is_none()
+        );
+        assert_eq!(
+            db.get::<User>(User::key("bob"))
+                .expect("get bob")
+                .expect("bob was added again")
+                .id(),
+            20
+        );
+        assert_eq!(
+            db.get::<User>(User::key("carol"))
+                .expect("get carol")
+                .expect("carol exists")
+                .id(),
+            4
+        );
+        let staff = db
+            .get::<Group>(Group::key("staff"))
+            .expect("get staff")
+            .expect("staff exists");
+        assert_eq!(staff.id(), 30);
+        assert_eq!(staff.members().collect::<Vec<_>>(), &["alice"]);
+    }
+
+    #[test]
+    fn a_list_of_facts_is_only_additions() {
+        let update: FactsUpdate = serde_json::from_str(
+            r#"[{"type": "antlir2_facts::fact::user::User", "key": "alice",
+                 "value": {"name": "alice", "id": 1}}]"#,
+        )
+        .expect("a bare list still parses");
+        assert_eq!(update.add().len(), 1);
+        assert!(update.remove().is_empty() && update.update().is_empty());
+    }
+    #[test]
+    fn copying_a_read_only_database() {
+        let dir = std::env::temp_dir().join(format!("antlir2-facts-copy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let input = dir.join("input");
+        let output = dir.join("output");
+        RwDatabase::create(&input)
+            .expect("create")
+            .insert(&User::new("alice", 1))
+            .expect("insert");
+        std::fs::set_permissions(&input, std::fs::Permissions::from_mode(0o444))
+            .expect("read-only input");
+
+        RwDatabase::copy(&input, &output).expect("copy");
+        let mut db = RwDatabase::open(&output).expect("open copy");
+        db.insert(&User::new("bob", 2)).expect("copy is writable");
+        assert_eq!(db.iter::<User>().expect("iter").count(), 2);
+        std::fs::remove_dir_all(&dir).expect("clean up");
     }
 }

@@ -32,7 +32,7 @@ default_attrs_base = {
             default = arch_select(aarch64 = "aarch64", x86_64 = "x86_64"),
         )
     ),
-} | {k: v for k, v in attrs_selected_by_cfg.items() if k != "build_appliance"}
+} | attrs_selected_by_cfg
 
 # Attrs that are not expected for users to pass (includes packager build_appliance)
 default_attrs = default_attrs_base | {
@@ -41,5 +41,4 @@ default_attrs = default_attrs_base | {
         default = "antlir//antlir/antlir2/antlir2_packager:packager-appliance",
         doc = "Build appliance for packaging. Defaults to a standard packager-appliance that is independent of the target image OS.",
     ),
-    "_layer_build_appliance": attrs_selected_by_cfg["build_appliance"],
 }

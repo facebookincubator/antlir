@@ -25,6 +25,21 @@ constraint(
     visibility = ["PUBLIC"],
 )
 
+# Whether the layer being configured was given a build appliance of its own.
+# The layer transition sets this from the layer's attrs, and a flavor
+# provides no appliance plugin while it's `explicit`: buck would otherwise
+# configure the flavor's appliance as an exec dep alongside the explicit
+# one, which cycles for a flavor whose appliance is the layer itself.
+constraint(
+    name = "build_appliance",
+    default = "flavor",
+    values = [
+        "flavor",
+        "explicit",
+    ],
+    visibility = ["PUBLIC"],
+)
+
 constraint(
     name = "exec_mode",
     default = "prefer-local",

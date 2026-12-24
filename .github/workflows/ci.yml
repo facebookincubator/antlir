@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   buck:
-    runs-on: ubuntu-26.04
+    runs-on: 16-core-ubuntu
     steps:
       - uses: actions/checkout@v7
         with:
@@ -41,11 +41,28 @@ jobs:
         with:
           path: ${{ runner.temp }}/apt-archives/*.deb
           key: ${{ steps.apt-cache.outputs.cache-primary-key }}
+      # antlir2 mounts the build's own cgroup, as seen through a cgroup
+      # namespace, at /sys/fs/cgroup, and some rpm scriptlets create
+      # cgroups there. That works in a systemd user session, which comes
+      # with a delegated cgroup, but the runner sits in a root-owned one
+      # that the build's fake root can't write to. Give the runner user a
+      # delegated cgroup of its own instead. Every step that runs buck2
+      # moves its shell into it first, because the daemon, and therefore
+      # every build, stays in whatever cgroup it happened to start in.
+      - name: Delegate a cgroup to the runner user
+        run: |
+          sudo mkdir -p /sys/fs/cgroup/antlir2
+          sudo chown "$(id -u):$(id -g)" \
+            /sys/fs/cgroup/antlir2 \
+            /sys/fs/cgroup/antlir2/cgroup.procs \
+            /sys/fs/cgroup/antlir2/cgroup.threads \
+            /sys/fs/cgroup/antlir2/cgroup.subtree_control
       - name: Test target graph
         # GitHub runners have no Watchman; use the filesystem crawler instead
         # of the watchman file watcher from .buckconfig (--config does not
         # reach daemon startup, so append the override to .buckconfig).
         run: |
+          echo $$ | sudo tee /sys/fs/cgroup/antlir2/cgroup.procs > /dev/null
           printf '\n[buck2]\nfile_watcher = fs_hash_crawler\n' >> .buckconfig
           ./buck2 bxl //ci:test_target_graph.bxl:test_target_graph -- --eval_only true
       - name: Set up working volume
@@ -62,6 +79,88 @@ jobs:
             sudo usermod --add-subgids 100000-165535 "$(id -un)"
           fi
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - name: Test apt features
+      - name: Test features
         run: |
-          ./buck2 test //antlir/antlir2/features/apt/tests: --exclude disabled
+          echo $$ | sudo tee /sys/fs/cgroup/antlir2/cgroup.procs > /dev/null
+          ./buck2 test \
+            //antlir/antlir2/features/apt/... \
+            //antlir/antlir2/features/rpm/tests/... \
+            --exclude disabled \
+  consumer:
+    name: mocked consumer repo
+    runs-on: 16-core-ubuntu
+    steps:
+      - uses: actions/checkout@v7
+      - uses: facebook/install-dotslash@latest
+      # The consumer has to leave this checkout before anything builds it.
+      # Its .buckconfig takes antlir as an external git cell pinned to the
+      # exact commit under test -- a pull request's head, in the repo that
+      # head actually lives in -- so core code that quietly needs to know a
+      # consumer flavor in advance fails here instead of passing because
+      # the flavor happened to share a repo with it.
+      - name: Move the consumer repo out of the checkout
+        env:
+          ANTLIR_COMMIT_HASH: ${{ github.event.pull_request.head.sha || github.sha }}
+          ANTLIR_GIT_ORIGIN: https://github.com/${{ github.event.pull_request.head.repo.full_name || github.repository }}.git
+        run: |
+          set -euo pipefail
+          mv consumer_test "$RUNNER_TEMP/consumer_test"
+          cd "$RUNNER_TEMP/consumer_test"
+          sed \
+            -e "s|__ANTLIR_GIT_ORIGIN__|$ANTLIR_GIT_ORIGIN|" \
+            -e "s|__ANTLIR_COMMIT_HASH__|$ANTLIR_COMMIT_HASH|" \
+            .buckconfig.template > .buckconfig
+          cat .buckconfig
+          cp "$GITHUB_WORKSPACE/buck2" ./buck2
+      # Building a real image needs the same machine setup as the feature
+      # tests: the apt dependencies, a delegated cgroup, and a btrfs
+      # working volume inside the consumer repo this time.
+      - name: Set up the runner for image builds
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y btrfs-progs clang libcap-dev libclang-dev pkg-config uidmap
+          sudo mkdir -p /sys/fs/cgroup/antlir2
+          sudo chown "$(id -u):$(id -g)" \
+            /sys/fs/cgroup/antlir2 \
+            /sys/fs/cgroup/antlir2/cgroup.procs \
+            /sys/fs/cgroup/antlir2/cgroup.threads \
+            /sys/fs/cgroup/antlir2/cgroup.subtree_control
+          truncate -s 8G "$RUNNER_TEMP/antlir2-out.btrfs"
+          sudo mkfs.btrfs -f "$RUNNER_TEMP/antlir2-out.btrfs"
+          mkdir -p "$RUNNER_TEMP/consumer_test/antlir2-out"
+          sudo mount -o loop,user_subvol_rm_allowed "$RUNNER_TEMP/antlir2-out.btrfs" "$RUNNER_TEMP/consumer_test/antlir2-out"
+          sudo chown "$(id -u):$(id -g)" "$RUNNER_TEMP/consumer_test/antlir2-out"
+          if ! grep -q "^$(id -un):" /etc/subuid; then
+            sudo usermod --add-subuids 100000-165535 "$(id -un)"
+          fi
+          if ! grep -q "^$(id -un):" /etc/subgid; then
+            sudo usermod --add-subgids 100000-165535 "$(id -un)"
+          fi
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Build the consumer repo
+        run: |
+          set -euo pipefail
+          echo $$ | sudo tee /sys/fs/cgroup/antlir2/cgroup.procs > /dev/null
+          cd "$RUNNER_TEMP/consumer_test"
+          assert_flavor() {
+            out="$(./buck2 build "$1" --show-simple-output)"
+            cat "$out"
+            grep -qx "$2" "$out"
+            grep -qx "$3" "$out"
+          }
+          # A flavor antlir has never heard of, through the registry's own
+          # transition and configured alias.
+          assert_flavor //images:fedora45 fedora45 'root//flavor:fedora45'
+          # A standard flavor through the old default_os transition, which
+          # has to find it in this repo's registry.
+          assert_flavor //images:centos9 centos9 'antlir//flavor/centos9:centos9'
+          # Nobody configured this one, so antlir2's :none decides even
+          # though this registry never listed it.
+          assert_flavor //images:flavor none 'antlir//antlir/antlir2/flavor:none'
+          # The real test: an image built from that flavor's own repos has
+          # to actually be Fedora inside.
+          dir="$(./buck2 build //images:fedora.dir --show-simple-output)"
+          cat "$dir/etc/os-release"
+          grep -qx 'ID=fedora' "$dir/etc/os-release"
+          grep -qx 'VERSION_ID=45' "$dir/etc/os-release"

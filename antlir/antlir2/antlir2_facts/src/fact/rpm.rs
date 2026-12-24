@@ -17,6 +17,32 @@ use super::Fact;
 use super::Key;
 use crate::fact_impl;
 
+/// Why dnf installed a package, in the words its history database uses.
+/// A later transaction can change it without reinstalling anything, for
+/// example when an image explicitly installs a package it only had as a
+/// dependency.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Deserialize,
+    Serialize
+)]
+#[serde(rename_all = "kebab-case")]
+pub enum InstallReason {
+    Clean,
+    Dependency,
+    Group,
+    Unknown,
+    User,
+    WeakDependency,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, Builder)]
 #[builder(on(String, into))]
 pub struct Rpm {
@@ -29,11 +55,11 @@ pub struct Rpm {
     arch: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     changelog: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    os: Option<String>,
     #[serde(default)]
     size: Option<u64>,
     source_rpm: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reason: Option<InstallReason>,
 }
 
 fn skip_epoch(epoch: &u64) -> bool {
@@ -46,7 +72,13 @@ impl Fact for Rpm {
         // It would be great to just use the name as the key, but a small set of
         // rpms can have multiple concurrently-installed versions, so just give
         // the full nevra as the key.
-        self.nevra().into()
+        Self::key_for(
+            &self.name,
+            self.epoch,
+            &self.version,
+            &self.release,
+            &self.arch,
+        )
     }
 }
 
@@ -54,6 +86,14 @@ static CVE_REGEX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\bCVE-[0-9]{4}-[0-9]+\b").expect("valid regex"));
 
 impl Rpm {
+    pub fn key_for(name: &str, epoch: u64, version: &str, release: &str, arch: &str) -> Key {
+        match epoch {
+            0 => format!("{name}:{version}-{release}.{arch}"),
+            epoch => format!("{name}-{epoch}:{version}-{release}.{arch}"),
+        }
+        .into()
+    }
+
     pub fn name(&self) -> &str {
         &self.name
     }
@@ -91,16 +131,16 @@ impl Rpm {
         })
     }
 
-    pub fn os(&self) -> Option<&str> {
-        self.os.as_deref()
-    }
-
     pub fn size(&self) -> Option<u64> {
         self.size
     }
 
     pub fn source_rpm(&self) -> Option<&str> {
         self.source_rpm.as_deref()
+    }
+
+    pub fn reason(&self) -> Option<InstallReason> {
+        self.reason
     }
 
     pub fn evra(&self) -> String {
@@ -113,18 +153,14 @@ impl Rpm {
 
 impl std::fmt::Display for Rpm {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self.epoch {
-            0 => write!(
-                f,
-                "{}:{}-{}.{}",
-                self.name, self.version, self.release, self.arch
-            ),
-            epoch => write!(
-                f,
-                "{}-{}:{}-{}.{}",
-                self.name, epoch, self.version, self.release, self.arch
-            ),
-        }
+        let key = Self::key_for(
+            &self.name,
+            self.epoch,
+            &self.version,
+            &self.release,
+            &self.arch,
+        );
+        f.write_str(&String::from_utf8_lossy(key.as_ref()))
     }
 }
 

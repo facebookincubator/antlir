@@ -146,19 +146,20 @@ def add_repos(*, base: dnf.Base, repos_dir: Path) -> None:
         base.repos.add(repo)
         # Try to copy solv files for perf, but don't fail if they are missing
         # (new YumRepoInfo repos don't have solv, and we fall back to parsing XML)
-        try:
-            shutil.copyfile(
-                basedir / "repodata" / f"{id}.solv",
-                Path(base.conf.cachedir) / f"{id}.solv",
-            )
-            shutil.copyfile(
-                basedir / "repodata" / f"{id}-filenames.solvx",
-                Path(base.conf.cachedir) / f"{id}-filenames.solvx",
-            )
-        except FileNotFoundError as e:
-            log.warning(
-                f"could not copy .solv files, dnf will be substantially slower! {e}"
-            )
+        for name in (f"{id}.solv", f"{id}-filenames.solvx"):
+            try:
+                shutil.copyfile(
+                    basedir / "repodata" / name,
+                    Path(base.conf.cachedir) / name,
+                )
+            except FileNotFoundError as e:
+                log.warning(
+                    f"could not copy .solv files, dnf will be substantially slower! {e}"
+                )
+        # makecache doesn't build this one yet, so its absence isn't news
+        other = basedir / "repodata" / f"{id}-other.solvx"
+        if other.exists():
+            shutil.copyfile(other, Path(base.conf.cachedir) / other.name)
 
         # copy repomd.xml and any other repodata files into dnf's cache dir
         # so that we can use `fill_sack_from_repos_in_cache` to force usage

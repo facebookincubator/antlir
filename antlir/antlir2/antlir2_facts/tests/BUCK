@@ -6,16 +6,12 @@ oncall("antlir")
 
 image.layer(
     name = "test-layer",
-    dnf_additional_repos = [
-        "//antlir/antlir2/features/rpm/tests/repo:test-repo",
-    ],
     features = [
         ":user",
+        # only what the other features here need: ln, a systemd to list the
+        # unit with, and userdel in the child
         feature.rpms_install(
             rpms = [
-                "foobar",
-                "foo-epoch",
-                "antlir2-changelog",
                 "coreutils",
                 "systemd",
                 "shadow-utils",
@@ -96,7 +92,6 @@ image.layer(
     name = "child-layer",
     features = [
         feature.remove(path = "/feature/foo"),
-        feature.rpms_remove(rpms = ["foobar"]),
         feature.remove(path = "/etc/systemd/system/foo.service"),
         feature.genrule(
             bash = "userdel antlir",

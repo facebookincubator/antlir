@@ -5,13 +5,10 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-use std::collections::HashMap;
-use std::collections::HashSet;
 use std::path::Path;
 
 use antlir2_facts::RoDatabase;
 use antlir2_facts::fact::dir_entry::DirEntry;
-use antlir2_facts::fact::rpm::Rpm;
 use antlir2_facts::fact::user::Group;
 use antlir2_facts::fact::user::User;
 use tracing_test::traced_test;
@@ -131,42 +128,6 @@ fn group() {
 
 #[test]
 #[traced_test]
-fn rpms() {
-    let db = open_db();
-
-    let rpms = db
-        .iter::<Rpm>()
-        .expect("failed to iterate over rpms")
-        .collect::<Vec<_>>();
-    assert!(rpms.len() > 1, "multiple rpm facts should be found");
-    let rpms = rpms
-        .into_iter()
-        .map(|rpm| (rpm.name().to_owned(), rpm))
-        .collect::<HashMap<_, _>>();
-    assert!(
-        rpms.contains_key("foobar"),
-        "explicitly installed rpm should be recorded"
-    );
-    assert!(
-        rpms.contains_key("foo"),
-        "rpm installed as a dep should be recorded"
-    );
-    assert_eq!(rpms.get("foo").map(Rpm::epoch), Some(0), "foo has no epoch");
-    assert_eq!(
-        rpms.get("foo-epoch").map(Rpm::epoch),
-        Some(3),
-        "epoch should be recorded"
-    );
-    assert_eq!(
-        rpms.get("antlir2-changelog")
-            .expect("antlir2-changelog rpm missing")
-            .changelog(),
-        Some("- Example changelog\n- CVE-2024-0101"),
-    );
-}
-
-#[test]
-#[traced_test]
 fn systemd_unit_file() {
     let db = open_db();
 
@@ -206,16 +167,6 @@ fn child_removes_things() {
             .expect("failed to get group antlir")
             .is_none(),
         "group 'antlir' should have been removed"
-    );
-
-    let rpm_names = db
-        .iter::<Rpm>()
-        .expect("failed to iterate over rpms")
-        .map(|r| r.name().to_owned())
-        .collect::<HashSet<_>>();
-    assert!(
-        !rpm_names.contains("foobar"),
-        "'foobar' should have been removed"
     );
 
     assert!(

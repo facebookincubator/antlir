@@ -51,7 +51,7 @@ kwargs, sources and deps into a JSON struct readable by the compiler. This
 function must then be added to the `_anon_rules` map in this file.
 """
 
-load("//antlir/antlir2/bzl:types.bzl", "FeatureInfo")
+load("//antlir/antlir2/bzl:types.bzl", "BuildAppliancePluginKind", "FeatureInfo")
 load("//antlir/antlir2/bzl/image:cfg.bzl", "cfg_attrs")
 load("//antlir/antlir2/features:defs.bzl", "FeaturePluginPluginKind")
 load("//antlir/antlir2/features:feature_info.bzl", "FeatureAnalysis", "MultiFeatureAnalysis", "feature_record")
@@ -90,6 +90,7 @@ load("//antlir/antlir2/features/test_only_features/supplements:supplements.bzl",
 load("//antlir/antlir2/features/test_only_features/trace:trace.bzl", "trace_rule")
 load("//antlir/antlir2/features/user:user.bzl", "user_rule")
 load("//antlir/antlir2/features/usermod:usermod.bzl", "usermod_rule")
+load("//antlir/antlir2/os:package.bzl", "get_default_os_for_package")
 load("//antlir/bzl:build_defs.bzl", "config")
 load("//antlir/bzl:flatten.bzl", "flatten")
 load("//antlir/bzl:internal_external.bzl", "is_facebook")
@@ -229,98 +230,123 @@ _nestable_value = attrs.one_of(
 )
 nestable_value = _nestable_value
 
-# allow None to be intermixed in the features list so that a `select` is
-# able to do nothing for certain configurations
-_nested_feature_type = attrs.option(
-    attrs.one_of(
-        attrs.dep(
-            providers = [FeatureInfo],
-            pulls_and_pushes_plugins = [FeaturePluginPluginKind],
-            doc = "feature targets to include",
-        ),
-        attrs.tuple(
-            attrs.string(doc = "ParseTimeFeature.feature_type"),
-            attrs.one_of(
-                attrs.plugin_dep(
-                    kind = FeaturePluginPluginKind,
-                    doc = "ParseTimeFeature.plugin",
-                ),
-                attrs.label(),
+def _features_attrs(*, push_build_appliance: bool) -> dict:
+    """The features attrs a layer and a feature target share.
+
+    A feature target pushes the build appliance its features brought on to
+    the layer that includes it. A layer must not push it any further: a
+    layer that clones or extracts from this one would pull this layer's
+    appliance in alongside its own, and the two need not even be for the
+    same OS.
+    """
+    pulls = [] if push_build_appliance else [BuildAppliancePluginKind]
+    pushes = [BuildAppliancePluginKind] if push_build_appliance else []
+
+    # allow None to be intermixed in the features list so that a `select` is
+    # able to do nothing for certain configurations
+    nested_feature_type = attrs.option(
+        attrs.one_of(
+            attrs.dep(
+                providers = [FeatureInfo],
+                pulls_plugins = pulls,
+                pulls_and_pushes_plugins = [FeaturePluginPluginKind] + pushes,
+                doc = "feature targets to include",
             ),
-            attrs.dict(
-                attrs.string(),
+            attrs.tuple(
+                attrs.string(doc = "ParseTimeFeature.feature_type"),
                 attrs.one_of(
                     attrs.plugin_dep(
                         kind = FeaturePluginPluginKind,
-                        doc = "ParseTimeFeature.uses_plugins",
+                        doc = "ParseTimeFeature.plugin",
                     ),
                     attrs.label(),
                 ),
-            ),
-            attrs.dict(attrs.string(), _nestable_value, doc = "kwargs"),
-            attrs.dict(
-                attrs.string(),
-                attrs.one_of(
-                    attrs.dep(),
+                attrs.dict(
+                    attrs.string(),
+                    attrs.one_of(
+                        attrs.plugin_dep(
+                            kind = FeaturePluginPluginKind,
+                            doc = "ParseTimeFeature.uses_plugins",
+                        ),
+                        attrs.label(),
+                    ),
+                ),
+                attrs.dict(attrs.string(), _nestable_value, doc = "kwargs"),
+                attrs.dict(
+                    attrs.string(),
+                    attrs.one_of(
+                        attrs.dep(),
+                        attrs.source(),
+                    ),
+                    doc = "ParseTimeFeature.deps_or_srcs",
+                ),
+                attrs.dict(
+                    attrs.string(),
                     attrs.source(),
+                    doc = "ParseTimeFeature.srcs",
                 ),
-                doc = "ParseTimeFeature.deps_or_srcs",
-            ),
-            attrs.dict(
-                attrs.string(),
-                attrs.source(),
-                doc = "ParseTimeFeature.srcs",
-            ),
-            attrs.dict(
-                attrs.string(),
-                attrs.one_of(
-                    attrs.dep(),
-                    attrs.list(attrs.dep()),
-                    # @oss-disable[end= ]: path_actions_attrs_t,
+                attrs.dict(
+                    attrs.string(),
+                    attrs.one_of(
+                        # Pulling the build appliance plugin here is what scopes
+                        # it to the features that need one: only the rpm/apt-ish
+                        # features depend on the flavor, so only a layer (or
+                        # feature target) containing one of those gets an
+                        # appliance at all
+                        attrs.dep(pulls_plugins = pulls, pulls_and_pushes_plugins = pushes),
+                        attrs.list(attrs.dep(pulls_plugins = pulls, pulls_and_pushes_plugins = pushes)),
+                        # @oss-disable[end= ]: path_actions_attrs_t,
+                    ),
+                    doc = "ParseTimeFeature.deps",
                 ),
-                doc = "ParseTimeFeature.deps",
-            ),
-            attrs.dict(
-                attrs.string(),
-                attrs.exec_dep(),
-                doc = "ParseTimeFeature.exec_deps",
-            ),
-            attrs.dict(
-                attrs.string(),
-                attrs.one_of(
-                    # antlir/distro is not part of the OSS repo, so OSS has no
-                    # distro platform to transition to and builds these deps
-                    # for the host platform instead.
-                    attrs.transition_dep(cfg = "antlir//antlir/distro/transition:to-current-distro-platform") if is_facebook else attrs.dep(),
-                    attrs.dep(),
+                attrs.dict(
+                    attrs.string(),
+                    attrs.exec_dep(),
+                    doc = "ParseTimeFeature.exec_deps",
                 ),
-                doc = "ParseTimeFeature.distro_platform_deps",
+                attrs.dict(
+                    attrs.string(),
+                    attrs.one_of(
+                        # antlir/distro is not part of the OSS repo, so OSS has no
+                        # distro platform to transition to and builds these deps
+                        # for the host platform instead.
+                        attrs.transition_dep(cfg = "antlir//antlir/distro/transition:to-current-distro-platform") if is_facebook else attrs.dep(),
+                        attrs.dep(),
+                    ),
+                    doc = "ParseTimeFeature.distro_platform_deps",
+                ),
+                attrs.list(
+                    attrs.one_of(attrs.dep(), attrs.source()),
+                    doc = "ParseTimeFeature.unnamed_deps_or_srcs",
+                ),
+                attrs.dict(
+                    attrs.string(),
+                    attrs.arg(anon_target_compatible = True),
+                    doc = "ParseTimeFeature.args",
+                ),
+                doc = "inline feature definition",
             ),
-            attrs.list(
-                attrs.one_of(attrs.dep(), attrs.source()),
-                doc = "ParseTimeFeature.unnamed_deps_or_srcs",
-            ),
-            attrs.dict(
-                attrs.string(),
-                attrs.arg(anon_target_compatible = True),
-                doc = "ParseTimeFeature.args",
-            ),
-            doc = "inline feature definition",
         ),
-    ),
-    default = None,
-)
+        default = None,
+    )
 
-shared_features_attrs = {
-    "features": attrs.list(
-        attrs.one_of(
-            _nested_feature_type,
-            attrs.list(_nested_feature_type),
+    return {
+        "features": attrs.list(
+            attrs.one_of(
+                nested_feature_type,
+                attrs.list(nested_feature_type),
+            ),
+            default = [],
         ),
-        default = [],
-    ),
-    "labels": attrs.list(attrs.string(), default = []),
-}
+        "labels": attrs.list(attrs.string(), default = []),
+    }
+
+# Anything that provides FeatureInfo for a layer to include -- feature
+# targets, and the registry's fbpkg builder -- takes these, so that the
+# appliance its features brought reaches that layer. A layer itself takes
+# `layer_features_attrs`, which doesn't push an appliance any further.
+shared_features_attrs = _features_attrs(push_build_appliance = True)
+layer_features_attrs = _features_attrs(push_build_appliance = False)
 
 feature_rule = rule(
     impl = _impl,
@@ -347,7 +373,7 @@ def feature_attrs(features) -> dict[str, typing.Any]:
         "features": features,
     }
 
-def feature(name: str, features, visibility = None, **kwargs):
+def feature(name: str, features, visibility = None, default_os: str | None = None, **kwargs):
     """
     Create a target representing a collection of one or more image features.
 
@@ -355,6 +381,8 @@ def feature(name: str, features, visibility = None, **kwargs):
         - inline (aka unnamed) features created with macros like `install()`
         - labels referring to other `feature` targets
     """
+    default_os = default_os or get_default_os_for_package()
+
     attrs = feature_attrs(features)
     if "default_target_platform" not in kwargs:
         kwargs["default_target_platform"] = config.get_platform_for_current_buildfile().target_platform
@@ -371,7 +399,7 @@ def feature(name: str, features, visibility = None, **kwargs):
     if native.host_info().arch.is_aarch64:
         kwargs.setdefault("exec_compatible_with", ["ovr_config//cpu:arm64"])
 
-    return feature_rule(name = name, visibility = visibility, **kwargs)
+    return feature_rule(name = name, visibility = visibility, default_os = default_os, **kwargs)
 
 def reduce_features(features: list[feature_record | typing.Any]) -> list[feature_record | typing.Any]:
     """

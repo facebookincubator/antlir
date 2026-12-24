@@ -1,0 +1,124 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+#
+# This source code is licensed under both the MIT license found in the
+# LICENSE-MIT file in the root directory of this source tree and the Apache
+# License, Version 2.0 found in the LICENSE-APACHE file in the root directory
+# of this source tree.
+
+load("@prelude//:rules.bzl", "alias")
+load("@prelude//tests:test_toolchain.bzl", "noop_test_toolchain")
+load("@prelude//toolchains:cxx.bzl", "system_cxx_toolchain")
+load("@prelude//toolchains:genrule.bzl", "system_genrule_toolchain")
+load("@prelude//toolchains:python.bzl", "system_python_bootstrap_toolchain", "system_python_toolchain")
+load("@prelude//toolchains:remote_test_execution.bzl", "remote_test_execution_toolchain")
+load(":rust.bzl", "download_rust_toolchain")
+load(":template_placeholders.bzl", "cxx_toolchain_with_template_placeholders")
+
+oncall("antlir_oss")
+
+"""
+All the default toolchains, suitable for a quick demo or early prototyping.
+Most real projects should copy/paste the implementation to configure them.
+"""
+
+# The distro toolchains (antlir/distro) are not part of the OSS repo, so
+# every target here builds with the system/downloaded toolchains.
+toolchain_alias(
+    name = "cxx",
+    actual = select({
+        "DEFAULT": ":cxx-system",
+    }),
+    visibility = ["PUBLIC"],
+)
+
+# The system's compiler, with the template placeholders (`$(cc)`, ...) that
+# cxx_genrule expands, which system_cxx_toolchain does not provide
+cxx_toolchain_with_template_placeholders(
+    name = "cxx-system",
+    base = ":cxx-system-base",
+)
+
+system_cxx_toolchain(
+    name = "cxx-system-base",
+    # Absolute paths: rust buildscript CC/CXX/AR shims exec the compiler
+    # with os.execl (no PATH lookup), so the prelude's bare "clang" fails
+    # with ENOENT even when clang is installed.
+    archiver = "/usr/bin/ar",
+    compiler = "/usr/bin/clang",
+    cxx_compiler = "/usr/bin/clang++",
+    cxx_flags = [
+        "--std=c++17",
+    ],
+    # Use the system linker on Linux without requiring an lld installation.
+    linker = select({
+        "DEFAULT": None,
+        "ovr_config//os:linux": "g++",
+    }),
+)
+
+system_genrule_toolchain(
+    name = "genrule",
+    visibility = ["PUBLIC"],
+)
+
+system_python_toolchain(
+    name = "python",
+    visibility = ["PUBLIC"],
+)
+
+system_python_bootstrap_toolchain(
+    name = "python_bootstrap",
+    visibility = ["PUBLIC"],
+)
+
+toolchain_alias(
+    name = "rust",
+    actual = select({
+        "DEFAULT": ":rust-host",
+    }),
+    visibility = ["PUBLIC"],
+)
+
+download_rust_toolchain(
+    name = "rust-host",
+    checksums = {
+        "aarch64-unknown-linux-gnu": {
+            "clippy": "941f71acaf2a181d66776b3b889b72d64a90cc405b8f6c41a4b5ac8cd99a36b1",
+            "rust-std": "c73f62fbe5d837f9807ed9e0076575dd8d3475c79af2b30e3570d328e6713f8f",
+            "rustc": "fcbfa5b8a0cb28f0c4edfb6dda6910ee910993db31f05258613f5cd5b851263a",
+        },
+        "x86_64-unknown-linux-gnu": {
+            "clippy": "0d18df3bff6c852ef8243727fed075ecb33dbf93b8ab8c138c2f45e3f270102a",
+            "rust-std": "4591b6486594ded52ecd6135db95bf9355bbd3ca7a380888b141528bbcf9a5d4",
+            "rustc": "f1d0b1dec81dab6f523cd098507763487b0d4bd7fd2c87582f154128719be03b",
+        },
+    },
+    date = "2026-11-12",
+    version = "1.100.0",
+    visibility = ["PUBLIC"],
+)
+
+# bindgen for rust_bindgen_library, with the host's libclang. A repository
+# that pins libclang wraps this with it.
+alias(
+    name = "bindgen",
+    actual = "antlir//third-party/rust/bindgen:bindgen",
+    visibility = ["PUBLIC"],
+)
+
+remote_test_execution_toolchain(
+    name = "remote_test_execution",
+    visibility = ["PUBLIC"],
+)
+
+# TODO: get this from the cxx toolchain
+sh_binary(
+    name = "objcopy",
+    main = "objcopy",
+    visibility = ["PUBLIC"],
+)
+
+noop_test_toolchain(
+    name = "test",
+    visibility = ["PUBLIC"],
+)

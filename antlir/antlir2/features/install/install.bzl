@@ -19,7 +19,8 @@ load(
     "is_python_xar_target",
 )
 load("//antlir/antlir2/bzl:selects.bzl", "selects")
-load("//antlir/antlir2/bzl:types.bzl", "FeatureInfo", "LayerInfo")
+load("//antlir/antlir2/bzl:types.bzl", "FeatureInfo", "FlavorInfo", "LayerInfo")
+load("//antlir/antlir2/bzl/flavor:registry.bzl", "configured_flavor_alias")
 load(
     "//antlir/antlir2/features:feature_info.bzl",
     "FeatureAnalysis",
@@ -181,6 +182,9 @@ def install(
         deps_or_srcs["src"] = src
     elif transition_to_distro_platform == _transition_to_distro_platform_enum("yes"):
         distro_platform_deps["src"] = src
+        # The rpm/apt feature that installs this binary's distro deps
+        # resolves them against the flavor
+        deps["flavor"] = configured_flavor_alias()
         exec_deps["_rpm_find_requires"] = "antlir//antlir/distro/rpm:find-requires"
         exec_deps["_rpm_find_requires_py"] = "antlir//antlir/distro/rpm:find-requires.py"
         uses_plugins["_rpm_plugin"] = "antlir//antlir/antlir2/features/rpm:rpm"
@@ -712,6 +716,7 @@ def _impl(ctx: AnalysisContext) -> list[Provider] | Promise:
             {
                 "action": "install",
                 "driver": ctx.attrs._apt_driver,
+                "flavor": ctx.attrs.flavor,
                 "plan": ctx.attrs._apt_plan,
                 "plugin": ctx.attrs._apt_plugin,
                 "resolve": ctx.attrs._apt_resolve,
@@ -738,6 +743,7 @@ def _impl(ctx: AnalysisContext) -> list[Provider] | Promise:
             {
                 "action": "install",
                 "driver": ctx.attrs._rpm_driver,
+                "flavor": ctx.attrs.flavor,
                 "plan": ctx.attrs._rpm_plan,
                 "plugin": ctx.attrs._rpm_plugin,
                 "resolve": ctx.attrs._rpm_resolve,
@@ -766,6 +772,7 @@ install_rule = new_feature_rule(
         "default_file_mode": attrs.option(attrs.int(), default = None),
         "discard_debuginfo": attrs.bool(default = False),
         "dst": attrs.string(),
+        "flavor": attrs.option(attrs.dep(providers = [FlavorInfo]), default = None),
         "group": attrs.one_of(
             attrs.string(),
             attrs.int(),

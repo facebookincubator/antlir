@@ -9,7 +9,8 @@ load("//antlir/antlir2/antlir2_rootless:cfg.bzl", "rootless_cfg")
 load("//antlir/antlir2/antlir2_rootless:package.bzl", "get_antlir2_rootless")
 load("//antlir/antlir2/bzl:build_phase.bzl", "BuildPhase")
 load("//antlir/antlir2/bzl:platform.bzl", "rule_with_default_target_platform")
-load("//antlir/antlir2/bzl:types.bzl", "BuildApplianceInfo", "FlavorInfo", "LayerContents", "LayerInfo")
+load("//antlir/antlir2/bzl:types.bzl", "BuildAppliancePluginKind", "FlavorInfo", "LayerContents", "LayerInfo", "require_build_appliance")
+load("//antlir/antlir2/bzl/flavor:registry.bzl", "configured_flavor_alias")
 load("//antlir/antlir2/bzl/image:cfg.bzl", "attrs_selected_by_cfg", "cfg_attrs", "layer_cfg")
 load("//antlir/antlir2/bzl/package:oci.bzl", "OciLayersInfo", "oci_arch")
 load("//antlir/antlir2/os:oses.bzl", "OSES")
@@ -27,7 +28,86 @@ def _receive_common_outputs(ctx: AnalysisContext) -> (Artifact, Artifact):
     facts_db = ctx.actions.declare_output("facts", has_content_based_path = False)
     return subvol_symlink, facts_db
 
-def _layer_providers(ctx: AnalysisContext, subvol_symlink: Artifact, facts_db: Artifact) -> list[Provider]:
+# The initial-facts runnable for each package manager, if it has one. Each
+# lives with its feature, because that feature's planner is what records
+# package facts for everything antlir2 builds itself.
+_package_facts_attr = attrs.default_only(
+    attrs.option(
+        attrs.exec_dep(),
+        default = select({
+            "//antlir/antlir2/os/package_manager:package_manager[apt]": "antlir//antlir/antlir2/features/apt:initial-facts",
+            "//antlir/antlir2/os/package_manager:package_manager[dnf5]": "antlir//antlir/antlir2/features/rpm:initial-facts",
+            "//antlir/antlir2/os/package_manager:package_manager[dnf]": "antlir//antlir/antlir2/features/rpm:initial-facts",
+            "//antlir/antlir2/os/package_manager:package_manager[none]": None,
+        }),
+    )
+)
+
+# Only rpm's initial facts run an appliance, so only an rpm image pulls the
+# flavor's plugin. An apt or package-manager-free image depends on none.
+_build_appliance_flavor_attr = attrs.default_only(
+    attrs.option(
+        attrs.dep(
+            providers = [FlavorInfo],
+            pulls_plugins = [BuildAppliancePluginKind],
+        ),
+        default = select({
+            "//antlir/antlir2/os/package_manager:package_manager[apt]": None,
+            "//antlir/antlir2/os/package_manager:package_manager[dnf5]": configured_flavor_alias(),
+            "//antlir/antlir2/os/package_manager:package_manager[dnf]": configured_flavor_alias(),
+            "//antlir/antlir2/os/package_manager:package_manager[none]": None,
+        }),
+    )
+)
+
+def _with_package_facts(ctx: AnalysisContext, subvol_symlink: Artifact, facts_db: Artifact) -> (Artifact, dict):
+    """Add the packages a received image arrived with to its facts db.
+
+    A received image had no planner to record its transactions, so its
+    package manager gets asked once, after the image is on disk. Everything
+    built on top of it inherits those facts and changes them through the
+    planner, exactly as it would for a layer antlir2 built.
+    """
+    if not ctx.attrs._package_facts:
+        return facts_db, {}
+    package_facts = ctx.actions.declare_output("package_facts.json", has_content_based_path = False)
+    # An apt planner reads its parent from this supplement rather than from
+    # the parent's subvolume, so a received image has to provide one too
+    dpkg_status = ctx.actions.declare_output("dpkg_status", has_content_based_path = False) if ctx.attrs._package_manager == "apt" else None
+    ctx.actions.run(
+        cmd_args(
+            "sudo" if not ctx.attrs._rootless else cmd_args(),
+            ctx.attrs._package_facts[RunInfo],
+            cmd_args(subvol_symlink, format = "--root={}"),
+            cmd_args("--rootless") if ctx.attrs._rootless else cmd_args(),
+            # librpm comes from the build appliance; dpkg's status file is
+            # plain text and needs none
+            cmd_args(require_build_appliance(ctx, "image.prebuilt").dir, format = "--build-appliance={}")
+            if ctx.attrs._package_manager in ("dnf", "dnf5")
+            else cmd_args(),
+            cmd_args(package_facts.as_output(), format = "--out={}"),
+            cmd_args(dpkg_status.as_output(), format = "--dpkg-status-out={}") if dpkg_status else cmd_args(),
+        ),
+        category = "antlir2_prebuilt_package_facts",
+        local_only = True,
+        error_handler = antlir2_error_handler,
+    )
+    with_package_facts = ctx.actions.declare_output("facts_with_packages", has_content_based_path = False)
+    ctx.actions.run(
+        cmd_args(
+            ctx.attrs.antlir2[RunInfo],
+            "apply-facts",
+            cmd_args(facts_db, format = "--db-in={}"),
+            cmd_args(with_package_facts.as_output(), format = "--db-out={}"),
+            cmd_args(package_facts, format = "--update={}"),
+        ),
+        category = "antlir2_prebuilt_package_facts",
+        identifier = "apply",
+        error_handler = antlir2_error_handler,
+    )
+    return with_package_facts, ({"apt_dpkg_status": dpkg_status} if dpkg_status else {})
+
+def _layer_providers(ctx: AnalysisContext, subvol_symlink: Artifact, facts_db: Artifact, supplements: dict = {}) -> list[Provider]:
     contents = LayerContents(
         subvol_symlink = subvol_symlink,
         subvol_symlink_rootless = ctx.attrs._rootless,
@@ -48,7 +128,7 @@ def _layer_providers(ctx: AnalysisContext, subvol_symlink: Artifact, facts_db: A
                     contents,
                 )
             ],
-            supplements = {},
+            supplements = supplements,
         ),
         DefaultInfo(
             subvol_symlink,
@@ -139,8 +219,6 @@ def _impl(ctx: AnalysisContext) -> list[Provider]:
             "--force-root-ownership" if ctx.attrs.force_root_ownership else cmd_args(),
             cmd_args(subvol_symlink.as_output(), format = "--output={}"),
             cmd_args(facts_db.as_output(), format = "--facts-db-out={}"),
-            cmd_args(ctx.attrs.build_appliance[BuildApplianceInfo].dir, format = "--build-appliance={}"),
-            cmd_args(ctx.attrs._package_manager, format = "--package-manager={}"),
             format,
             cmd_args(ctx.attrs._btrfs[RunInfo], format = "--btrfs={}") if format == "sendstream" and ctx.attrs._btrfs else cmd_args(),
         ),
@@ -156,7 +234,8 @@ def _impl(ctx: AnalysisContext) -> list[Provider]:
         error_handler = antlir2_error_handler,
     )
 
-    return _layer_providers(ctx, subvol_symlink, facts_db)
+    facts_db, supplements = _with_package_facts(ctx, subvol_symlink, facts_db)
+    return _layer_providers(ctx, subvol_symlink, facts_db, supplements)
 
 _prebuilt = rule(
     impl = _impl,
@@ -169,11 +248,14 @@ _prebuilt = rule(
         "labels": attrs.list(attrs.string(), default = []),
         "src": attrs.source(doc = "source file of the image"),
         "_btrfs": attrs.option(attrs.exec_dep(), default = None),
+        "_build_appliance_flavor": _build_appliance_flavor_attr,
+        "_package_facts": _package_facts_attr,
         "_rootless": rootless_cfg.is_rootless_attr,
     }
     | cfg_attrs()
     | attrs_selected_by_cfg,
     cfg = layer_cfg,
+    uses_plugins = [BuildAppliancePluginKind],
 )
 
 _prebuilt_macro = rule_with_default_target_platform(_prebuilt)
@@ -189,8 +271,6 @@ def _oci_impl(ctx: AnalysisContext) -> list[Provider]:
             cmd_args("--rootless") if ctx.attrs._rootless else cmd_args(),
             cmd_args(subvol_symlink.as_output(), format = "--output={}"),
             cmd_args(facts_db.as_output(), format = "--facts-db-out={}"),
-            cmd_args(ctx.attrs.build_appliance[BuildApplianceInfo].dir, format = "--build-appliance={}"),
-            cmd_args(ctx.attrs._package_manager, format = "--package-manager={}"),
             "oci",
             cmd_args(ctx.attrs.oci_ref, format = "--ref={}") if ctx.attrs.oci_ref else cmd_args(),
             cmd_args(oci_arch(ctx.attrs._selected_target_arch), format = "--arch={}"),
@@ -208,7 +288,8 @@ def _oci_impl(ctx: AnalysisContext) -> list[Provider]:
         error_handler = antlir2_error_handler,
     )
 
-    return _layer_providers(ctx, subvol_symlink, facts_db) + [
+    facts_db, supplements = _with_package_facts(ctx, subvol_symlink, facts_db)
+    return _layer_providers(ctx, subvol_symlink, facts_db, supplements) + [
         OciLayersInfo(
             layers = [],
             oci_layers_dir = oci_layers_dir,
@@ -224,11 +305,14 @@ _oci_prebuilt = rule(
         "labels": attrs.list(attrs.string(), default = []),
         "oci_ref": attrs.option(attrs.string(), default = None),
         "src": attrs.source(doc = "source file of the OCI layout"),
+        "_build_appliance_flavor": _build_appliance_flavor_attr,
+        "_package_facts": _package_facts_attr,
         "_rootless": rootless_cfg.is_rootless_attr,
     }
     | cfg_attrs()
     | attrs_selected_by_cfg,
     cfg = layer_cfg,
+    uses_plugins = [BuildAppliancePluginKind],
 )
 
 _oci_prebuilt_macro = rule_with_default_target_platform(_oci_prebuilt)

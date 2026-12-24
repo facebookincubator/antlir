@@ -61,8 +61,10 @@ def plan_info(res: struct) -> PlanInfo:
         output = res.plan_json,
         hidden = res.hidden,
         sub_artifacts = {
+            "facts": res.facts_file,
             "tx": res.tx_file,
         },
+        extend_facts_json = [res.facts_file],
         mutate_supplements = _mutate_supplements,
     )
 
@@ -80,6 +82,7 @@ def plan(
     parent_dpkg_status: Artifact | None = None,
 ) -> struct:
     tx = ctx.actions.declare_output(identifier, "apt/transaction.json", has_content_based_path = False)
+    facts = ctx.actions.declare_output(identifier, "apt/facts.json", has_content_based_path = False)
     dpkg_status_out = ctx.actions.declare_output(identifier, "apt/dpkg_status.txt", has_content_based_path = False)
 
     suites = suite_set_info(suite)
@@ -96,6 +99,7 @@ def plan(
             cmd_args(resolve_cmd, format = "--resolve-cmd={}"),
             cmd_args(suites.base_variant, format = "--base-variant={}"),
             cmd_args(tx.as_output(), format = "--out={}"),
+            cmd_args(facts.as_output(), format = "--facts-out={}"),
             cmd_args(dpkg_status_out.as_output(), format = "--dpkg-status-out={}"),
             cmd_args(parent_dpkg_status, format = "--dpkg-status={}") if parent_dpkg_status else cmd_args(),
         ),
@@ -136,6 +140,7 @@ def plan(
         plan_json = plan_json,
         hidden = [out],
         tx_file = tx,
+        facts_file = facts,
         dpkg_status_out = dpkg_status_out,
     )
 
@@ -167,16 +172,16 @@ _download_debs = dynamic_actions(
     },
 )
 
-def apt_planner(*, plan: Dependency, resolve_cmd: RunInfo, suite: Dependency | None) -> Planner:
+def apt_planner(*, plan: Dependency, resolve_cmd: RunInfo, suite: Dependency | None, flavor: Dependency) -> Planner:
     return Planner(
         fn = _plan_fn,
         parent_layer_contents = False,
-        build_appliance = True,
         dnf = False,
+        build_appliance = True,
         label = True,
-        flavor = True,
         target_arch = True,
         kwargs = {
+            "flavor": flavor[FlavorInfo],
             "plan": plan,
             "resolve_cmd": resolve_cmd,
             "suite": suite,
