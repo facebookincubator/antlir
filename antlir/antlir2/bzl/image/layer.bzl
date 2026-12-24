@@ -14,13 +14,15 @@ load("//antlir/antlir2/bzl:selects.bzl", "selects")
 load(
     "//antlir/antlir2/bzl:types.bzl",
     "BuildApplianceInfo",
+    "BuildAppliancePluginKind",
     "FeatureInfo",
     "FlavorInfo",
     "LayerContents",
     "LayerInfo",
+    "build_appliance_from_plugins",
 )
 load("//antlir/antlir2/bzl/dnf:defs.bzl", "DnfLayerAttrs")
-load("//antlir/antlir2/bzl/feature:feature.bzl", "feature_attrs", "feature_rule", "reduce_features", "shared_features_attrs")
+load("//antlir/antlir2/bzl/feature:feature.bzl", "feature_attrs", "feature_rule", "layer_features_attrs", "reduce_features")
 load("//antlir/bzl:oss_shim.bzl", all_fbpkg_mounts = "ret_empty_list") # @oss-enable
 # @oss-disable[end= ]: load("//antlir/antlir2/bzl/image/facebook:fbpkg_mount_utils.bzl", "all_fbpkg_mounts")
 load("//antlir/bzl:oss_shim.bzl", fb_defaults = "empty_dict") # @oss-enable
@@ -284,7 +286,12 @@ def _impl_with_features(features: ProviderCollection, *, ctx: AnalysisContext) -
         flavor = ctx.attrs.parent_layer[LayerInfo].flavor
     if not flavor:
         flavor = ctx.attrs.flavor
-    build_appliance = ctx.attrs.build_appliance
+    # An explicit appliance wins; otherwise this is whatever the layer's
+    # rpm/apt-ish features pulled from the flavor, and it's None when the
+    # layer hasn't got any of those, which is fine: only the planners of
+    # those features run an appliance, since the compiler no longer
+    # re-reads any package database from the finished image.
+    build_appliance = ctx.attrs.build_appliance[BuildApplianceInfo] if ctx.attrs.build_appliance else build_appliance_from_plugins(ctx)
 
     # Expose a number of things as sub-targets for both humans doing `buck
     # build` and cases where we must access a specific output from the macro
@@ -418,7 +425,9 @@ def _impl_with_features(features: ProviderCollection, *, ctx: AnalysisContext) -
                 if planner.label:
                     kwargs["label"] = ctx.label
                 if planner.build_appliance:
-                    kwargs["build_appliance"] = build_appliance[BuildApplianceInfo]
+                    if not build_appliance:
+                        fail("{}: feature '{}' requires a build appliance, but no feature brought one".format(ctx.label.raw_target(), feature.feature_type))
+                    kwargs["build_appliance"] = build_appliance
                 if planner.target_arch:
                     kwargs["target_arch"] = target_arch
                 if planner.parent_layer_contents:
@@ -574,6 +583,16 @@ def _impl_with_features(features: ProviderCollection, *, ctx: AnalysisContext) -
 
 _layer_attrs = {
     "antlir2": attrs.exec_dep(default = "antlir//antlir/antlir2/antlir2:antlir2"),
+    "build_appliance": attrs.option(
+        attrs.exec_dep(providers = [BuildApplianceInfo]),
+        default = None,
+        doc = """
+            Build this layer with this appliance instead of the flavor's.
+            Only for building an appliance itself, which either hasn't got a
+            published one to build with yet or wants to test the one it just
+            built.
+        """,
+    ),
     "default_mountpoint": attrs.option(attrs.string(), default = None),
     "dnf_additional_repos": attrs.option(
         attrs.one_of(
@@ -654,14 +673,14 @@ _layer_attrs.update(cfg_attrs())
 _layer_attrs.update(attrs_selected_by_cfg)
 
 _layer_attrs.update(
-    {"_feature_" + key: val for key, val in shared_features_attrs.items()},
+    {"_feature_" + key: val for key, val in layer_features_attrs.items()},
 )
 
 layer_rule = rule(
     impl = _impl,
     attrs = _layer_attrs,
     cfg = layer_cfg,
-    uses_plugins = [FeaturePluginPluginKind],
+    uses_plugins = [FeaturePluginPluginKind, BuildAppliancePluginKind],
 )
 
 def layer(
@@ -717,6 +736,10 @@ def layer(
             fail("force_flavor layers must not set default_os or default_rou")
 
     default_os = default_os or get_default_os_for_package()
+
+    # The transition can't read a dep, so record here whether this layer
+    # was given an appliance of its own (see `cfg:build_appliance`)
+    kwargs["_explicit_build_appliance"] = kwargs.get("build_appliance") != None
 
     kwargs.update({"_feature_" + key: val for key, val in feature_attrs(features).items()})
 

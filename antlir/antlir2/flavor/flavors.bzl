@@ -4,7 +4,7 @@
 # LICENSE file in the root directory of this source tree.
 
 load("//antlir/antlir2/bzl:selects.bzl", "selects")
-load("//antlir/antlir2/bzl:types.bzl", "FlavorInfo")
+load("//antlir/antlir2/bzl:types.bzl", "BuildAppliancePluginKind", "FlavorInfo")
 
 def _impl(ctx: AnalysisContext) -> list[Provider]:
     return [DefaultInfo(sub_targets = {"configured": ctx.attrs.configured.providers})]
@@ -12,7 +12,10 @@ def _impl(ctx: AnalysisContext) -> list[Provider]:
 _flavors = rule(
     impl = _impl,
     attrs = {
-        "configured": attrs.dep(providers = [FlavorInfo]),
+        "configured": attrs.dep(
+            providers = [FlavorInfo],
+            pulls_and_pushes_plugins = [BuildAppliancePluginKind],
+        ),
         # This is not actually used anywhere as of this diff, but will serve as
         # the building block for the refactored implementation of the antlir2
         # configuration transitions

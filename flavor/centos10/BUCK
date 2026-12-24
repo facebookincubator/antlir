@@ -7,6 +7,7 @@ load("//antlir/bzl:build_defs.bzl", "buck_genrule", "http_archive")
 
 flavor.dnf(
     name = "centos10",
+    build_appliance = "antlir//flavor/centos10:build-appliance",
     default_repo_set = ":default-repo-set",
     default_versionlock = "//antlir/antlir2/package_managers/dnf/build_appliance:empty-dnf-versionlock.json",
     os = "//antlir/antlir2/os:centos10",

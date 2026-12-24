@@ -6,6 +6,7 @@
 load("//antlir/antlir2/bzl:platform.bzl", "rule_with_default_target_platform")
 load(
     "//antlir/antlir2/bzl:types.bzl",
+    "BuildAppliancePluginKind",
     "FlavorAptInfo",
     "FlavorDnfInfo",
     "FlavorInfo",
@@ -23,6 +24,15 @@ _flavor_attrs = {
     "apt_default_suite": attrs.option(
         # a suite or a suite_set, so there's no single provider to require
         attrs.dep(),
+        default = None,
+    ),
+    # A plugin, not a dep: whoever depends on this flavor for its package
+    # manager pulls the appliance up to the rule that runs it, which gets
+    # it configured for exec (see `BuildAppliancePluginKind`). Optional
+    # only because `_flavor_macro` selects it away for a layer that was
+    # given an appliance of its own.
+    "build_appliance": attrs.option(
+        attrs.plugin_dep(kind = BuildAppliancePluginKind),
         default = None,
     ),
     "dnf_default_excluded_rpms": attrs.list(
@@ -94,8 +104,19 @@ _flavor = rule(
 
 _flavor_with_default_target_platform = rule_with_default_target_platform(_flavor)
 
-def _flavor_macro(*, name: str, os: str, **kwargs):
-    _flavor_with_default_target_platform(name = name, **kwargs)
+def _flavor_macro(*, name: str, os: str, build_appliance: str | Select, **kwargs):
+    _flavor_with_default_target_platform(
+        name = name,
+        # A layer that was given its own appliance must not also get this
+        # one as an exec dep. For a flavor whose appliance isn't published
+        # yet, that exec dep is the layer being built, so it cycles; see
+        # `cfg:build_appliance`.
+        build_appliance = select({
+            "DEFAULT": build_appliance,
+            "antlir//antlir/antlir2/cfg:build_appliance[explicit]": None,
+        }),
+        **kwargs,
+    )
     alias(
         name = name + ".cfg",
         actual = os,
@@ -104,6 +125,7 @@ def _flavor_macro(*, name: str, os: str, **kwargs):
 def _dnf_flavor(
     *,
     name: str,
+    build_appliance: str | Select,
     os: str,
     default_repo_set: str | Select,
     default_extra_repo_set: str | Select | None = None,
@@ -114,6 +136,7 @@ def _dnf_flavor(
     """A flavor whose images install rpms with dnf, from these repos."""
     return _flavor_macro(
         name = name,
+        build_appliance = build_appliance,
         _package_manager = "dnf",
         dnf_default_excluded_rpms = default_excluded_rpms,
         dnf_default_extra_repo_set = default_extra_repo_set,
@@ -123,7 +146,7 @@ def _dnf_flavor(
         **kwargs,
     )
 
-def _apt_flavor(*, name: str, os: str, default_suite: str | Select, **kwargs):
+def _apt_flavor(*, name: str, build_appliance: str | Select, os: str, default_suite: str | Select, **kwargs):
     """A flavor whose images install debs with apt, from this suite.
 
     `default_suite` is whatever `feature.apt_install` takes as `suite`:
@@ -131,15 +154,16 @@ def _apt_flavor(*, name: str, os: str, default_suite: str | Select, **kwargs):
     """
     return _flavor_macro(
         name = name,
+        build_appliance = build_appliance,
         os = os,
         apt_default_suite = default_suite,
         _package_manager = "apt",
         **kwargs,
     )
 
-def _none_flavor(*, name: str, os: str, **kwargs):
+def _none_flavor(*, name: str, build_appliance: str | Select, os: str, **kwargs):
     """A flavor with no package manager, and so no repos."""
-    return _flavor_macro(name = name, _package_manager = "none", os = os, **kwargs)
+    return _flavor_macro(name = name, build_appliance = build_appliance, _package_manager = "none", os = os, **kwargs)
 
 flavor = struct(
     apt = _apt_flavor,

@@ -5,7 +5,7 @@
 
 load("//antlir/antlir2/bzl:platform.bzl", "rule_with_default_target_platform")
 load("//antlir/antlir2/bzl:types.bzl", "LayerInfo")
-load("//antlir/antlir2/bzl/feature:feature.bzl", "shared_features_attrs")
+load("//antlir/antlir2/bzl/feature:feature.bzl", "layer_features_attrs")
 load("//antlir/antlir2/bzl/image:cfg.bzl", "attrs_selected_by_cfg")
 load("//antlir/antlir2/bzl/image:layer.bzl", "layer_rule")
 load("//antlir/antlir2/features:defs.bzl", "FeaturePluginInfo", "FeaturePluginPluginKind")
@@ -39,7 +39,7 @@ stamp_buildinfo_rule = rule(
         ),
         "_run_container": attrs.exec_dep(default = "antlir//antlir/antlir2/container_subtarget:run"),
     }
-    | {"_feature_" + key: val for key, val in shared_features_attrs.items()}
+    | {"_feature_" + key: val for key, val in layer_features_attrs.items()}
     | attrs_selected_by_cfg,
     doc = """
     Stamp build info into a layer that is about to be packaged up.

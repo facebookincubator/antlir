@@ -101,3 +101,32 @@ BuildApplianceInfo = provider(
         "dir": Artifact,
     }
 )
+
+# The flavor's build appliance travels as a buck plugin, like the feature
+# implementations: the flavor declares it with `attrs.plugin_dep()`, deps on
+# the flavor pull it up the configured graph, and a rule that sets
+# `uses_plugins = [BuildAppliancePluginKind]` gets it back as an exec dep of
+# its own. An `attrs.exec_dep()` can't do this, because the exec
+# configuration it resolves the flavor in doesn't carry the OS constraints
+# that the flavor `select`s need.
+BuildAppliancePluginKind = plugins.kind()
+
+def build_appliance_from_plugins(ctx: AnalysisContext) -> BuildApplianceInfo | None:
+    """The one build appliance this target's deps brought it, if any."""
+    appliances = ctx.plugins[BuildAppliancePluginKind] if BuildAppliancePluginKind in ctx.plugins else []
+    if not appliances:
+        return None
+    if len(appliances) > 1:
+        fail(
+            "{}: deps brought more than one build appliance ({})".format(
+                ctx.label.raw_target(),
+                [str(appliance.label.raw_target()) for appliance in appliances],
+            )
+        )
+    return appliances[0][BuildApplianceInfo]
+
+def require_build_appliance(ctx: AnalysisContext, what: str) -> BuildApplianceInfo:
+    build_appliance = build_appliance_from_plugins(ctx)
+    if not build_appliance:
+        fail("{}: {} requires a build appliance, but no dep brought one".format(ctx.label.raw_target(), what))
+    return build_appliance

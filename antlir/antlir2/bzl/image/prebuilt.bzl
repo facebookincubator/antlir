@@ -9,7 +9,7 @@ load("//antlir/antlir2/antlir2_rootless:cfg.bzl", "rootless_cfg")
 load("//antlir/antlir2/antlir2_rootless:package.bzl", "get_antlir2_rootless")
 load("//antlir/antlir2/bzl:build_phase.bzl", "BuildPhase")
 load("//antlir/antlir2/bzl:platform.bzl", "rule_with_default_target_platform")
-load("//antlir/antlir2/bzl:types.bzl", "BuildApplianceInfo", "FlavorInfo", "LayerContents", "LayerInfo")
+load("//antlir/antlir2/bzl:types.bzl", "BuildAppliancePluginKind", "FlavorInfo", "LayerContents", "LayerInfo", "require_build_appliance")
 load("//antlir/antlir2/bzl/image:cfg.bzl", "attrs_selected_by_cfg", "cfg_attrs", "layer_cfg")
 load("//antlir/antlir2/bzl/package:oci.bzl", "OciLayersInfo", "oci_arch")
 load("//antlir/antlir2/os:oses.bzl", "OSES")
@@ -42,6 +42,23 @@ _package_facts_attr = attrs.default_only(
     )
 )
 
+# Only rpm's initial facts run an appliance, so only an rpm image pulls the
+# flavor's plugin. An apt or package-manager-free image depends on none.
+_build_appliance_flavor_attr = attrs.default_only(
+    attrs.option(
+        attrs.dep(
+            providers = [FlavorInfo],
+            pulls_plugins = [BuildAppliancePluginKind],
+        ),
+        default = select({
+            "//antlir/antlir2/os/package_manager:package_manager[apt]": None,
+            "//antlir/antlir2/os/package_manager:package_manager[dnf5]": "antlir//antlir/antlir2/flavor:flavors[configured]",
+            "//antlir/antlir2/os/package_manager:package_manager[dnf]": "antlir//antlir/antlir2/flavor:flavors[configured]",
+            "//antlir/antlir2/os/package_manager:package_manager[none]": None,
+        }),
+    )
+)
+
 def _with_package_facts(ctx: AnalysisContext, subvol_symlink: Artifact, facts_db: Artifact) -> (Artifact, dict):
     """Add the packages a received image arrived with to its facts db.
 
@@ -64,7 +81,7 @@ def _with_package_facts(ctx: AnalysisContext, subvol_symlink: Artifact, facts_db
             cmd_args("--rootless") if ctx.attrs._rootless else cmd_args(),
             # librpm comes from the build appliance; dpkg's status file is
             # plain text and needs none
-            cmd_args(ctx.attrs.build_appliance[BuildApplianceInfo].dir, format = "--build-appliance={}")
+            cmd_args(require_build_appliance(ctx, "image.prebuilt").dir, format = "--build-appliance={}")
             if ctx.attrs._package_manager in ("dnf", "dnf5")
             else cmd_args(),
             cmd_args(package_facts.as_output(), format = "--out={}"),
@@ -230,12 +247,14 @@ _prebuilt = rule(
         "labels": attrs.list(attrs.string(), default = []),
         "src": attrs.source(doc = "source file of the image"),
         "_btrfs": attrs.option(attrs.exec_dep(), default = None),
+        "_build_appliance_flavor": _build_appliance_flavor_attr,
         "_package_facts": _package_facts_attr,
         "_rootless": rootless_cfg.is_rootless_attr,
     }
     | cfg_attrs()
     | attrs_selected_by_cfg,
     cfg = layer_cfg,
+    uses_plugins = [BuildAppliancePluginKind],
 )
 
 _prebuilt_macro = rule_with_default_target_platform(_prebuilt)
@@ -285,12 +304,14 @@ _oci_prebuilt = rule(
         "labels": attrs.list(attrs.string(), default = []),
         "oci_ref": attrs.option(attrs.string(), default = None),
         "src": attrs.source(doc = "source file of the OCI layout"),
+        "_build_appliance_flavor": _build_appliance_flavor_attr,
         "_package_facts": _package_facts_attr,
         "_rootless": rootless_cfg.is_rootless_attr,
     }
     | cfg_attrs()
     | attrs_selected_by_cfg,
     cfg = layer_cfg,
+    uses_plugins = [BuildAppliancePluginKind],
 )
 
 _oci_prebuilt_macro = rule_with_default_target_platform(_oci_prebuilt)

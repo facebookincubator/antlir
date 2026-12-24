@@ -5,9 +5,9 @@
 
 load("//antlir/antlir2/bzl:layer_arg.bzl", "layer_arg")
 load("//antlir/antlir2/bzl:platform.bzl", "arch_select")
-load("//antlir/antlir2/bzl:types.bzl", "BuildApplianceInfo", "LayerInfo")
-load("//antlir/antlir2/bzl/image:cfg.bzl", "attrs_selected_by_cfg")
-load(":attrs.bzl", "common_attrs", "default_attrs")
+load("//antlir/antlir2/bzl:types.bzl", "BuildAppliancePluginKind", "LayerInfo", "require_build_appliance")
+load("//antlir/antlir2/bzl/image:cfg.bzl", "build_appliance_plugin_attrs")
+load(":attrs.bzl", "common_attrs", "default_attrs_base")
 load(":cfg.bzl", "package_cfg")
 load(":macro.bzl", "package_macro")
 
@@ -23,7 +23,7 @@ def _impl(ctx: AnalysisContext) -> list[Provider]:
     deb_spec = {
         "arch": ctx.attrs.arch,
         "breaks": ctx.attrs.breaks,
-        "build_appliance": ctx.attrs.build_appliance[BuildApplianceInfo].dir,
+        "build_appliance": require_build_appliance(ctx, "package.deb").dir,
         "conflicts": ctx.attrs.conflicts,
         "deb_name": ctx.attrs.deb_name,
         "depends": ctx.attrs.depends,
@@ -69,18 +69,19 @@ _relations = attrs.list(attrs.string(), default = [])
 
 _deb = rule(
     impl = _impl,
-    attrs = default_attrs
+    # dpkg-deb comes from the image OS build appliance (not the
+    # OS-independent packager appliance), so this takes the base attrs and
+    # the flavor's appliance plugin instead, and default_os must be a
+    # Debian-family OS
+    attrs = default_attrs_base
     | common_attrs
+    | build_appliance_plugin_attrs
     | {
         "arch": attrs.enum(
             ["amd64", "arm64", "all"],
             default = arch_select(x86_64 = "amd64", aarch64 = "arm64"),
         ),
         "breaks": _relations,
-        # dpkg-deb comes from the image OS build appliance (not the
-        # OS-independent packager appliance), so default_os must be a
-        # Debian-family OS
-        "build_appliance": attrs_selected_by_cfg["build_appliance"],
         "conflicts": _relations,
         "deb_name": attrs.string(),
         "depends": _relations,
@@ -101,6 +102,7 @@ _deb = rule(
         "version": attrs.string(),
     },
     cfg = package_cfg,
+    uses_plugins = [BuildAppliancePluginKind],
 )
 
 deb = package_macro(_deb, always_rootless = True)
