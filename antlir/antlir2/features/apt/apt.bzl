@@ -5,6 +5,7 @@
 
 load("//antlir/antlir2/bzl:build_phase.bzl", "BuildPhase")
 load("//antlir/antlir2/bzl:types.bzl", "FlavorInfo")
+load("//antlir/antlir2/bzl/flavor:registry.bzl", "configured_flavor_alias")
 load(
     "//antlir/antlir2/features:feature_info.bzl",
     "FeatureAnalysis",
@@ -42,7 +43,7 @@ def _common(
         },
         # No suite means the flavor's default, which the planner reads off
         # FlavorAptInfo. The dep can't be present-but-None.
-        deps = ({"suite": suite} if suite else {}) | {"flavor": "antlir//antlir/antlir2/flavor:flavors[configured]"},
+        deps = ({"suite": suite} if suite else {}) | {"flavor": configured_flavor_alias()},
         distro_platform_deps = {
             "driver": "antlir//antlir/antlir2/features/apt:driver",
             "resolve": "antlir//antlir/antlir2/features/apt:resolve",

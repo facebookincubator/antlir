@@ -20,6 +20,7 @@ load(
 )
 load("//antlir/antlir2/bzl:selects.bzl", "selects")
 load("//antlir/antlir2/bzl:types.bzl", "FeatureInfo", "FlavorInfo", "LayerInfo")
+load("//antlir/antlir2/bzl/flavor:registry.bzl", "configured_flavor_alias")
 load(
     "//antlir/antlir2/features:feature_info.bzl",
     "FeatureAnalysis",
@@ -183,7 +184,7 @@ def install(
         distro_platform_deps["src"] = src
         # The rpm/apt feature that installs this binary's distro deps
         # resolves them against the flavor
-        deps["flavor"] = "antlir//antlir/antlir2/flavor:flavors[configured]"
+        deps["flavor"] = configured_flavor_alias()
         exec_deps["_rpm_find_requires"] = "antlir//antlir/distro/rpm:find-requires"
         exec_deps["_rpm_find_requires_py"] = "antlir//antlir/distro/rpm:find-requires.py"
         uses_plugins["_rpm_plugin"] = "antlir//antlir/antlir2/features/rpm:rpm"
