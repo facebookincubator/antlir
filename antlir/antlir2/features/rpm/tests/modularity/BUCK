@@ -1,31 +1,45 @@
 load("//antlir/antlir2/bzl/feature:defs.bzl", "feature")
 load("//antlir/antlir2/bzl/image:defs.bzl", "image")
 load("//antlir/antlir2/features/rpm/tests:defs.bzl", "expected_t", "test_rpms")
+load("//antlir/antlir2/testing:image_test.bzl", "image_sh_test")
+load("//antlir/bzl:internal_external.bzl", "internal_external")
 
 oncall("antlir")
 
 # antlir doesn't have any way to create synthetic modularity, so we just use an
 # existing module (which also happens to be the only one that people care about
 # internally)
+#
+# `test_rpms` checks which packages ended up in the layer. Whether dnf knows
+# about the module afterwards is a different question -- it needs the module
+# metadata dnf left behind, not the rpmdb -- so that part is a one-off
+# in-image test per layer.
 
-test_rpms(
+unconfigured = test_rpms(
     name = "unconfigured",
     expected = expected_t(
         installed = ["nginx-1.20.*"],
-        # blindly installing the rpm should not leave any module info around
-        modules_unknown = ["nginx"],
     ),
     features = [
         "//antlir/antlir2/features/rpm/tests:test-deps",
         feature.rpms_install(rpms = ["nginx"]),
     ],
+    labels = internal_external(
+        fb = [],
+        oss = ["disabled"],
+    ),
 )
 
-test_rpms(
+image_sh_test(
+    name = "unconfigured-module-unknown",
+    layer = unconfigured,
+    test = "test-module-unknown.sh",
+)
+
+specific_stream = test_rpms(
     name = "specific-stream",
     expected = expected_t(
         installed = ["nginx-1.22.*"],
-        modules_installed = ["nginx:1.22"],
     ),
     features = [
         "//antlir/antlir2/features/rpm/tests:test-deps",
@@ -35,6 +49,16 @@ test_rpms(
         ),
         feature.rpms_install(rpms = ["nginx"]),
     ],
+    labels = internal_external(
+        fb = [],
+        oss = ["disabled"],
+    ),
+)
+
+image_sh_test(
+    name = "specific-stream-module",
+    layer = specific_stream,
+    test = "test-module-nginx-1.22.sh",
 )
 
 image.layer(
@@ -46,16 +70,29 @@ image.layer(
             stream = "1.22",
         ),
     ],
+    labels = internal_external(
+        fb = [],
+        oss = ["disabled"],
+    ),
 )
 
-test_rpms(
+enable_then_install = test_rpms(
     name = "enable-then-install",
     expected = expected_t(
         installed = ["nginx-1.22.*"],
-        modules_installed = ["nginx:1.22"],
     ),
     features = [
         feature.rpms_install(rpms = ["nginx"]),
     ],
+    labels = internal_external(
+        fb = [],
+        oss = ["disabled"],
+    ),
     parent_layer = ":enable-then-install-parent",
+)
+
+image_sh_test(
+    name = "enable-then-install-module",
+    layer = enable_then_install,
+    test = "test-module-nginx-1.22.sh",
 )

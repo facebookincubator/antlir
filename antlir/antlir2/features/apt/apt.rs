@@ -23,6 +23,8 @@ use antlir2_compile::Arch;
 use antlir2_compile::CompilerContext;
 use antlir2_depgraph_if::Requirement;
 use antlir2_depgraph_if::item::Item;
+use antlir2_facts::fact::FactsUpdate;
+use antlir2_facts::fact::deb::Deb;
 use antlir2_features::types::BuckOutSource;
 use antlir2_isolate::InvocationType;
 use antlir2_isolate::IsolationContext;
@@ -31,6 +33,7 @@ use anyhow::Context;
 use anyhow::Error;
 use anyhow::Result;
 use buck_label::Label;
+use dpkg_status::Stanza;
 use json_arg::JsonFile;
 use serde::Deserialize;
 use serde::Serialize;
@@ -420,16 +423,13 @@ fn installed_versions(ctx: &CompilerContext) -> Result<HashMap<String, String>> 
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(HashMap::new()),
         Err(e) => return Err(e).with_context(|| format!("while reading {}", path.display())),
     };
-    Ok(status
-        .split("\n\n")
+    Ok(Stanza::parse_all(&status)
+        .iter()
         .filter_map(|stanza| {
-            let field = |name: &str| {
-                stanza
-                    .lines()
-                    .find_map(|l| l.strip_prefix(name)?.strip_prefix(':'))
-                    .map(str::trim)
-            };
-            Some((field("Package")?.to_owned(), field("Version")?.to_owned()))
+            Some((
+                stanza.get("Package")?.to_owned(),
+                stanza.get("Version")?.to_owned(),
+            ))
         })
         .collect())
 }
@@ -570,18 +570,12 @@ struct Relations {
 }
 
 impl Relations {
-    /// Parse package stanzas (a status file or control files), keyed by
-    /// their Package field
-    fn parse<'a>(stanzas: impl IntoIterator<Item = &'a str>) -> Self {
+    /// Relations from package stanzas (a status file or control files),
+    /// keyed by their Package field
+    fn from_stanzas(stanzas: &[Stanza]) -> Self {
         let mut relations = Self::default();
         for stanza in stanzas {
-            let fields = unfold(stanza);
-            let field = |name: &str| {
-                fields
-                    .iter()
-                    .find_map(|l| l.strip_prefix(name)?.strip_prefix(':'))
-                    .map(str::trim)
-            };
+            let field = |name: &str| stanza.get(name);
             let Some(name) = field("Package") else {
                 continue;
             };
@@ -664,22 +658,6 @@ impl Relations {
     }
 }
 
-/// A stanza's lines with continuation lines folded into the field they
-/// continue
-fn unfold(stanza: &str) -> Vec<String> {
-    let mut logical: Vec<String> = Vec::new();
-    for line in stanza.lines() {
-        if line.starts_with(' ') || line.starts_with('\t') {
-            if let Some(last) = logical.last_mut() {
-                last.push_str(line);
-            }
-        } else {
-            logical.push(line.to_owned());
-        }
-    }
-    logical
-}
-
 /// Bare package names of each clause of a relation field:
 /// "a (>= 1) | b:any, c" -> [["a", "b"], ["c"]]
 fn parse_relation_field(field: &str) -> Vec<Vec<String>> {
@@ -709,7 +687,12 @@ fn control_relations(ctx: &CompilerContext, names: &[String]) -> Result<Relation
                 .with_context(|| format!("while reading {}", path.display()))
         })
         .collect::<Result<Vec<_>>>()?;
-    Ok(Relations::parse(controls.iter().map(String::as_str)))
+    Ok(Relations::from_stanzas(
+        &controls
+            .iter()
+            .map(|c| Stanza::parse(c))
+            .collect::<Vec<_>>(),
+    ))
 }
 
 /// Relations of every package in the image's dpkg status db
@@ -717,7 +700,7 @@ fn status_relations(ctx: &CompilerContext) -> Result<Relations> {
     let path = ctx.dst_path("/var/lib/dpkg/status")?;
     let status = std::fs::read_to_string(&path)
         .with_context(|| format!("while reading {}", path.display()))?;
-    Ok(Relations::parse(status.split("\n\n")))
+    Ok(Relations::from_stanzas(&Stanza::parse_all(&status)))
 }
 
 /// `names` in the order apt gave (by bare name), any it did not name last
@@ -888,7 +871,7 @@ impl Apt {
     pub fn plan(
         &self,
         ctx: DriverContext,
-    ) -> anyhow::Result<(ResolvedTransaction, Option<String>)> {
+    ) -> anyhow::Result<(ResolvedTransaction, Option<String>, FactsUpdate)> {
         let mut events = run_apt_driver(
             ctx,
             &self.driver_cmd,
@@ -908,8 +891,21 @@ impl Apt {
             dpkg_status,
             unpack,
             configure,
+            facts_add,
+            facts_remove,
         } = events.remove(0)
         {
+            let mut facts = FactsUpdate::default();
+            for package in &facts_remove {
+                facts.remove_key::<Deb>(Deb::key_for(
+                    &package.name,
+                    &package.version,
+                    &package.arch,
+                ))?;
+            }
+            for fact in &facts_add {
+                facts.add_fact(fact)?;
+            }
             Ok((
                 ResolvedTransaction {
                     install,
@@ -918,6 +914,7 @@ impl Apt {
                     configure,
                 },
                 dpkg_status,
+                facts,
             ))
         } else {
             Err(Error::msg(
@@ -979,6 +976,8 @@ enum DriverEvent {
         unpack: Vec<String>,
         #[serde(default)]
         configure: Vec<String>,
+        facts_add: Vec<Deb>,
+        facts_remove: Vec<RemovePackage>,
     },
     TxItem {
         package: serde_json::Value,
@@ -1289,7 +1288,7 @@ mod tests {
     }
 
     fn relations(stanzas: &str) -> Relations {
-        Relations::parse(stanzas.split("\n\n"))
+        Relations::from_stanzas(&Stanza::parse_all(stanzas))
     }
 
     #[test]

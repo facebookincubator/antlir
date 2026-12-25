@@ -1,5 +1,9 @@
+load("//antlir/antlir2/bzl:platform.bzl", "arch_select")
 load("//antlir/antlir2/bzl/flavor:defs.bzl", "flavor")
-load("//antlir/antlir2/package_managers/dnf/rules:repo.bzl", "repo_set")
+load("//antlir/antlir2/package_managers/yum:repo.bzl", "repo_set")
+load("//antlir/bzl:internal_external.bzl", "internal_external")
+# @oss-disable[end= ]: load("//antlir/distro/platform:defs.bzl", "default_image_platform")
+load(":flavors.bzl", "flavors")
 
 oncall("antlir")
 
@@ -12,8 +16,56 @@ repo_set(
     ],
 )
 
+# TODO(vmagro): `none` really should not be a dnf flavor, but there are places
+# in fbcode that fail analysis if it isn't - see D140406583
 flavor.dnf(
     name = "none",
     default_repo_set = ":empty-repo-set",
+    os = "//antlir/antlir2/os:none",
     visibility = ["PUBLIC"],
+)
+
+_FLAVORS_DUAL_ARCH = [
+    ":none",
+    "//antlir/antlir2/flavor/debian-trixie:debian-trixie",
+    "//antlir/antlir2/flavor/ubuntu-noble:ubuntu-noble",
+    "//antlir/antlir2/flavor/ubuntu-stonking:ubuntu-stonking",
+] + internal_external(
+    fb = [
+        "//antlir/antlir2/facebook/flavor/centos9:centos9",
+        "//antlir/antlir2/facebook/flavor/centos10:centos10",
+        "//antlir/antlir2/facebook/flavor/eln:eln",
+    ],
+    oss = [
+        "//flavor/centos10:centos10",
+        "//flavor/centos9:centos9",
+        "//flavor/eln:eln",
+    ],
+)
+
+_FLAVORS_X86_64 = internal_external(
+    fb = [
+        "//antlir/antlir2/facebook/flavor/almalinux9:almalinux9",
+        "//antlir/antlir2/facebook/flavor/almalinux10:almalinux10",
+        "//antlir/antlir2/facebook/flavor/rhel8.8:rhel8.8",
+        "//antlir/antlir2/facebook/flavor/rhel8:rhel8",
+        "//antlir/antlir2/facebook/flavor/rhel9:rhel9",
+        "//antlir/antlir2/facebook/flavor/rhel9.2:rhel9.2",
+    ],
+    oss = [],
+)
+
+_FLAVORS_AARCH64 = []
+
+# One entrypoint for all flavors that can be used.
+# Eventually this can serve as an entrypoint for consumer repos to be able to
+# inject their own flavors instead of using the standard ones provided by
+# antlir2.
+flavors(
+    name = "flavors",
+    # @oss-disable[end= ]: default_target_platform = default_image_platform(),
+    flavors = arch_select(
+        aarch64 = _FLAVORS_DUAL_ARCH + _FLAVORS_AARCH64,
+        x86_64 = _FLAVORS_DUAL_ARCH + _FLAVORS_X86_64,
+    ),
 )

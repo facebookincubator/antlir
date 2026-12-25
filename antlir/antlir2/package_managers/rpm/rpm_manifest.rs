@@ -38,7 +38,7 @@ struct ManifestRpm {
     name: String,
     nevra: Nevra,
     patched_cves: Vec<String>,
-    os: Option<String>,
+    os: &'static str,
     size: u64,
     source_rpm: Option<String>,
 }
@@ -69,7 +69,11 @@ impl From<Rpm> for ManifestRpm {
                 .into_iter()
                 .map(|cve| cve.to_owned())
                 .collect(),
-            os: rpm.os().map(|os| os.to_owned()),
+            // The fact doesn't carry this: yum repodata has no OS, and
+            // every package antlir installs is for Linux anyway. The
+            // manifest keeps saying so because it's the thing promising
+            // the antlir1 shape to consumers we don't control.
+            os: "linux",
             size: rpm.size().unwrap_or_default(),
             source_rpm: rpm.source_rpm().map(|s| s.to_owned()),
         }

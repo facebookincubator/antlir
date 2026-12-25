@@ -6,7 +6,6 @@ rust_library(
     name = "antlir2_facts",
     srcs = glob([
         "src/**/*.rs",
-        "src/update_db/*",
     ]),
     compatible_with = [
         "ovr_config//os:freebsd",
@@ -21,9 +20,7 @@ rust_library(
     deps = [
         "anyhow",
         "bon",
-        "clap",
         "fxhash",
-        "memfd",
         "regex",
         "rusqlite",
         "serde",
@@ -35,8 +32,6 @@ rust_library(
         "walkdir",
         ":antlir2_facts_macro",
         "//antlir/antlir2/antlir2_btrfs:antlir2_btrfs",
-        "//antlir/antlir2/antlir2_isolate:antlir2_isolate",
-        "//antlir/antlir2/antlir2_path:antlir2_path",
         "//antlir/antlir2/antlir2_systemd:antlir2_systemd",
         "//antlir/antlir2/antlir2_users:antlir2_users",
     ],
