@@ -1,3 +1,4 @@
+load("@prelude//toolchains:python.bzl", "system_python_bootstrap_toolchain")
 load("//antlir/antlir2/bzl/feature:defs.bzl", "feature")
 
 oncall("antlir")
@@ -45,5 +46,18 @@ feature.new(
     ],
     visibility = [
         "PUBLIC",
+    ],
+)
+
+# The rpm and apt drivers use this so that they get a system-python shebang for
+# running in the image. It is not the "host" system python, but rather the
+# system python in the self contained bootstrap appliance images.
+system_python_bootstrap_toolchain(
+    name = "build_appliance_bootstrap_python",
+    visibility = [
+        "//antlir/antlir2/features/apt:driver",
+        "//antlir/antlir2/features/apt:resolve",
+        "//antlir/antlir2/features/rpm:dnf-driver",
+        "//antlir/antlir2/features/rpm:resolve",
     ],
 )
