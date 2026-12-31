@@ -14,6 +14,7 @@ use antlir2_btrfs::Subvolume;
 use antlir2_compile::Arch;
 use antlir2_compile::CompileFeature;
 use antlir2_compile::CompilerContext;
+use antlir2_facts::RwDatabase;
 use antlir2_facts::fact::dir_entry::DirEntry as DirEntryFact;
 use antlir2_facts::fact::subvolume::Subvolume as SubvolumeFact;
 use antlir2_features::Feature;
@@ -77,12 +78,6 @@ pub(crate) struct Compile {
     parent_facts_db: Option<PathBuf>,
     #[clap(long)]
     facts_db_out: PathBuf,
-    #[clap(long)]
-    build_appliance: Option<PathBuf>,
-
-    #[clap(long)]
-    /// Package manager used by the image OS
-    package_manager: String,
 
     #[clap(long)]
     /// Pre-computed plans for this compilation phase
@@ -196,9 +191,28 @@ impl Compile {
         drop(root_guard);
 
         if let Some(parent) = &self.parent_facts_db {
-            std::fs::copy(parent, &self.facts_db_out).with_context(|| {
+            RwDatabase::copy(parent, &self.facts_db_out).with_context(|| {
                 format!("while copying existing facts db '{}'", parent.display())
             })?;
+        }
+
+        // A feature whose effects its planner couldn't have known about
+        // reports them while it compiles (chef recipes that shell out to
+        // dnf are the case that exists). Apply those over the planned
+        // facts, but before the layer gets walked, so the files, users and
+        // units that actually ended up in the image still win.
+        let facts_updates = ctx.take_facts_updates();
+        if !facts_updates.is_empty() {
+            let mut db = match &self.parent_facts_db {
+                Some(_) => RwDatabase::open(&self.facts_db_out),
+                None => RwDatabase::create(&self.facts_db_out),
+            }
+            .with_context(|| format!("while opening facts db '{}'", self.facts_db_out.display()))?;
+            let mut tx = db.transaction()?;
+            for update in &facts_updates {
+                tx.apply_facts_update(update)?;
+            }
+            tx.commit()?;
         }
 
         match layer {
@@ -244,8 +258,6 @@ impl Compile {
                 let facts_db = antlir2_facts::update_db::sync_db_with_layer()
                     .db(&self.facts_db_out)
                     .layer(subvol.path())
-                    .maybe_build_appliance(self.build_appliance.as_deref())
-                    .package_manager(&self.package_manager)
                     .call()?;
                 // drop privs immediately after inspecting the entire image
                 drop(root_guard);
@@ -299,8 +311,6 @@ impl Compile {
                     antlir2_facts::update_db::sync_db_with_layer()
                         .db(&self.facts_db_out)
                         .layer(dir.path())
-                        .maybe_build_appliance(self.build_appliance.as_deref())
-                        .package_manager(&self.package_manager)
                         .call()?;
                     drop(root_guard);
 

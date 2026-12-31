@@ -4,6 +4,7 @@
 # LICENSE file in the root directory of this source tree.
 
 load("//antlir/antlir2/bzl:build_phase.bzl", "BuildPhase")
+load("//antlir/antlir2/bzl:types.bzl", "FlavorInfo")
 load(
     "//antlir/antlir2/features:feature_info.bzl",
     "FeatureAnalysis",
@@ -41,7 +42,7 @@ def _common(
         },
         # No suite means the flavor's default, which the planner reads off
         # FlavorAptInfo. The dep can't be present-but-None.
-        deps = {"suite": suite} if suite else {},
+        deps = ({"suite": suite} if suite else {}) | {"flavor": "antlir//antlir/antlir2/flavor:flavors[configured]"},
         distro_platform_deps = {
             "driver": "antlir//antlir/antlir2/features/apt:driver",
             "resolve": "antlir//antlir/antlir2/features/apt:resolve",
@@ -153,6 +154,7 @@ def _impl(ctx: AnalysisContext) -> list[Provider]:
             planner = apt_planner(
                 plan = ctx.attrs.plan,
                 resolve_cmd = ctx.attrs.resolve[RunInfo],
+                flavor = ctx.attrs.flavor,
                 suite = ctx.attrs.suite,
             ),
         ),
@@ -163,6 +165,7 @@ apt_rule = new_feature_rule(
     attrs = {
         "action": attrs.enum(["install", "remove", "remove_if_exists"]),
         "driver": attrs.dep(providers = [RunInfo]),
+        "flavor": attrs.dep(providers = [FlavorInfo]),
         "install_recommends": attrs.bool(default = True),
         "plan": attrs.exec_dep(providers = [RunInfo]),
         "resolve": attrs.dep(providers = [RunInfo]),

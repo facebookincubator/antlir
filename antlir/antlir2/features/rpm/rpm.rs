@@ -21,6 +21,9 @@ use antlir2_compile::Arch;
 use antlir2_compile::CompilerContext;
 use antlir2_depgraph_if::Requirement;
 use antlir2_depgraph_if::item::Item;
+use antlir2_facts::Key;
+use antlir2_facts::fact::FactsUpdate;
+use antlir2_facts::fact::rpm::Rpm as RpmFact;
 use antlir2_features::types::BuckOutSource;
 use antlir2_isolate::IsolationContext;
 use antlir2_isolate::unshare;
@@ -203,7 +206,10 @@ impl antlir2_compile::CompileFeature for Rpm {
 
 impl Rpm {
     #[tracing::instrument(skip_all)]
-    pub fn plan(&self, ctx: DriverContext) -> anyhow::Result<ResolvedTransaction, Error> {
+    pub fn plan(
+        &self,
+        ctx: DriverContext,
+    ) -> anyhow::Result<(ResolvedTransaction, FactsUpdate), Error> {
         let mut events = run_dnf_driver(
             ctx,
             &self.driver_cmd,
@@ -223,13 +229,31 @@ impl Rpm {
             install,
             remove,
             module_enable,
+            facts_add,
+            reason_changes,
         } = events.remove(0)
         {
-            Ok(ResolvedTransaction {
-                install,
-                remove: remove.iter().map(Package::nevra).collect(),
-                module_enable,
-            })
+            let mut facts = FactsUpdate::default();
+            for package in &remove {
+                facts.remove_key::<RpmFact>(package.fact_key())?;
+            }
+            for fact in &facts_add {
+                facts.add_fact(fact)?;
+            }
+            for change in &reason_changes {
+                facts.update_fact::<RpmFact>(
+                    change.package.fact_key(),
+                    serde_json::json!({"reason": change.reason}),
+                )?;
+            }
+            Ok((
+                ResolvedTransaction {
+                    install,
+                    remove: remove.iter().map(Package::nevra).collect(),
+                    module_enable,
+                },
+                facts,
+            ))
         } else {
             Err(Error::msg(
                 "resolve-only event should have been TransactionResolved",
@@ -307,27 +331,24 @@ impl Package {
             self.name, self.epoch, self.version, self.release, self.arch
         )
     }
+
+    fn fact_key(&self) -> Key {
+        RpmFact::key_for(
+            &self.name,
+            u64::try_from(self.epoch).expect("dnf epochs aren't negative"),
+            &self.version,
+            &self.release,
+            &self.arch,
+        )
+    }
 }
 
-#[derive(
-    Debug,
-    Copy,
-    Clone,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Deserialize,
-    Serialize
-)]
-#[serde(rename_all = "kebab-case")]
-pub enum Reason {
-    Clean,
-    Dependency,
-    Group,
-    Unknown,
-    User,
-    WeakDependency,
+pub use antlir2_facts::fact::rpm::InstallReason as Reason;
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+struct ReasonChange {
+    package: Package,
+    reason: Reason,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
@@ -375,6 +396,8 @@ enum DriverEvent {
         install: BTreeSet<InstallPackage>,
         remove: BTreeSet<Package>,
         module_enable: BTreeSet<String>,
+        facts_add: Vec<RpmFact>,
+        reason_changes: BTreeSet<ReasonChange>,
     },
     TxItem {
         package: Package,

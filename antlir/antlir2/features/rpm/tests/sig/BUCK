@@ -106,7 +106,6 @@ rpm(
 
 local_repo(
     name = "repo",
-    compress = "none",
     gpg_keys = [
         "key.pub",
         "unused-key.pub",

@@ -1,5 +1,5 @@
 load("//antlir/antlir2/features:defs.bzl", "feature_impl")
-load("//antlir/bzl:build_defs.bzl", "rust_binary")
+load("//antlir/bzl:build_defs.bzl", "rust_binary", "rust_library")
 load(":hermetic.bzl", "hermetic_driver")
 
 oncall("antlir")
@@ -11,6 +11,7 @@ feature_impl(
         "memfd",
         "serde_json",
         "tempfile",
+        "//antlir/antlir2/antlir2_facts:antlir2_facts",
         "//antlir/antlir2/antlir2_isolate:antlir2_isolate",
         "//antlir/buck2/buck_label:buck_label",
         "//antlir/util/cli/json_arg:json_arg",
@@ -37,6 +38,43 @@ rust_binary(
         "//antlir/antlir2/cad_stack/cad_stack_fs:cad_stack_fs",
         "//antlir/buck2/buck_label:buck_label",
         "//antlir/util/cli/json_arg:json_arg",
+    ],
+)
+
+# Reading facts back out of an rpm database, for the cases no planner saw
+rust_library(
+    name = "rpmdb",
+    srcs = [
+        "rpmdb.py",
+        "rpmdb.rs",
+    ],
+    crate_root = "rpmdb.rs",
+    visibility = ["//antlir/antlir2/..."],
+    deps = [
+        "anyhow",
+        "memfd",
+        "serde_json",
+        "tracing",
+        "//antlir/antlir2/antlir2_facts:antlir2_facts",
+        "//antlir/antlir2/antlir2_isolate:antlir2_isolate",
+        "//antlir/antlir2/antlir2_path:antlir2_path",
+    ],
+)
+
+rust_binary(
+    name = "initial-facts",
+    srcs = ["initial_facts.rs"],
+    visibility = ["PUBLIC"],
+    deps = [
+        "anyhow",
+        "clap",
+        "serde_json",
+        "tracing",
+        "tracing-subscriber",
+        ":rpmdb",
+        "//antlir/antlir2/antlir2_facts:antlir2_facts",
+        "//antlir/antlir2/antlir2_isolate:antlir2_isolate",
+        "//antlir/antlir2/antlir2_rootless:antlir2_rootless",
     ],
 )
 
@@ -80,6 +118,7 @@ hermetic_driver(
 
 prelude.python_bootstrap_binary(
     name = "dnf-driver",
+    _python_bootstrap_toolchain = "antlir//antlir/antlir2/build_appliance:build_appliance_bootstrap_python",
     main = "driver.py",
     deps = [
         ":antlir2_features_rpm_common",
@@ -94,6 +133,7 @@ prelude.python_bootstrap_library(
 
 prelude.python_bootstrap_binary(
     name = "resolve",
+    _python_bootstrap_toolchain = "antlir//antlir/antlir2/build_appliance:build_appliance_bootstrap_python",
     main = "resolve.py",
     visibility = ["PUBLIC"],
     deps = [

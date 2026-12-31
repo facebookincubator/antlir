@@ -1,10 +1,12 @@
 load("//antlir/antlir2/bzl/feature:defs.bzl", "feature")
 load("//antlir/antlir2/bzl/image:defs.bzl", "image")
+load("//antlir/antlir2/bzl/package:defs.bzl", "package")
 load("//antlir/antlir2/os:oses.bzl", "OSES")
 load("//antlir/antlir2/package_managers/deb:local_suite.bzl", "local_suite")
 load("//antlir/antlir2/package_managers/deb:suite_set.bzl", "suite_set")
 load("//antlir/antlir2/testing:image_debs_test.bzl", "image_test_deb_names")
 load("//antlir/antlir2/testing:image_test.bzl", "image_sh_test")
+load("//antlir/bzl:build_defs.bzl", "rust_unittest")
 load(":defs.bzl", "test_deb", "test_on_all_flavors")
 
 oncall("antlir")
@@ -347,6 +349,48 @@ test_on_all_flavors(
     test = "test-local-deb-alternative-removed.sh",
 )
 
+# The child's facts db, read directly: packages from both parents are
+# still there, and the two it removed aren't
+# Receiving that layer back as a prebuilt image loses its planner history,
+# so the initial facts (and the dpkg status a child plans from) have to
+# come from the image itself
+package.tar(
+    name = "local-debs-installed.tar",
+    dot_meta = False,
+    layer = ":local-debs-installed",
+)
+
+image.prebuilt(
+    name = "local-debs-prebuilt",
+    src = ":local-debs-installed.tar",
+    default_os = "debian-trixie",
+    format = "tar",
+)
+
+image.layer(
+    name = "local-debs-prebuilt-child",
+    features = [feature.apt_remove(packages = ["antlir2-scripts"])],
+    parent_layer = ":local-debs-prebuilt",
+)
+
+rust_unittest(
+    name = "test-deb-facts",
+    srcs = ["test_deb_facts.rs"],
+    resources = {
+        "child_db": ":local-deb-scripts-removed[debug][facts]",
+        "parent_db": ":local-debs-installed[debug][facts]",
+        "prebuilt_child_db": ":local-debs-prebuilt-child[debug][facts]",
+        "prebuilt_db": ":local-debs-prebuilt[debug][facts]",
+        "upgrade_db": ":versioned-upgraded[debug][facts]",
+    },
+    deps = [
+        "buck-resources",
+        "tracing",
+        "tracing-test",
+        "//antlir/antlir2/antlir2_facts:antlir2_facts",
+    ],
+)
+
 test_on_all_flavors(
     image_sh_test,
     name = "test-dpkg-status-unique",
@@ -465,6 +509,17 @@ image.layer(
         ),
     ],
     parent_layer = ":bash-installed",
+)
+
+image.layer(
+    name = "versioned-upgraded",
+    features = [
+        feature.apt_install(
+            packages = ["antlir2-versioned"],
+            suite = ":versioned",
+        ),
+    ],
+    parent_layer = ":versioned-pinned",
 )
 
 test_on_all_flavors(

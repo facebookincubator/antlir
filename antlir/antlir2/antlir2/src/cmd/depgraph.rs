@@ -6,15 +6,13 @@
  */
 
 use std::fs::File;
-use std::fs::Permissions;
 use std::io::BufWriter;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 use antlir2_depgraph::Graph;
 use antlir2_depgraph_if::AnalyzedFeature;
 use antlir2_facts::RwDatabase;
-use antlir2_facts::fact::Generic;
+use antlir2_facts::fact::FactsUpdate;
 use anyhow::Context;
 use clap::Parser;
 use json_arg::JsonFile;
@@ -34,7 +32,7 @@ pub(crate) struct Depgraph {
     #[clap(long)]
     topo_features_out: PathBuf,
     #[clap(long)]
-    extend_facts: Vec<JsonFile<Vec<Generic>>>,
+    extend_facts: Vec<JsonFile<FactsUpdate>>,
 }
 
 impl Depgraph {
@@ -42,9 +40,7 @@ impl Depgraph {
     pub(crate) fn run(self) -> Result<()> {
         let db = match &self.parent {
             Some(parent) => {
-                std::fs::copy(parent, &self.db_out).context("while copying parent db")?;
-                std::fs::set_permissions(&self.db_out, Permissions::from_mode(0o644))
-                    .context("while making db writable")?;
+                RwDatabase::copy(parent, &self.db_out).context("while copying parent db")?;
                 RwDatabase::open(&self.db_out)
                     .with_context(|| format!("while opening db '{}'", self.db_out.display()))?
             }
@@ -70,10 +66,12 @@ impl Depgraph {
         serde_json::to_writer(&mut out, &features)
             .context("while writing out topologically-sorted features")?;
 
+        // After the depgraph is built, so what a transaction will do to the
+        // facts can't change how its own features resolved
         let mut db = depgraph.into_database().to_readwrite()?;
         let mut tx = db.transaction()?;
-        for fact in self.extend_facts.iter().flat_map(JsonFile::as_inner) {
-            tx.insert_generic(fact)?;
+        for update in &self.extend_facts {
+            tx.apply_facts_update(update.as_inner())?;
         }
         tx.commit()?;
 

@@ -5,15 +5,17 @@ oncall("antlir")
 rust_binary(
     name = "antlir2-receive",
     srcs = glob(["src/**/*.rs"]),
+    fb_deps = [
+        "jwalk",
+    ],
     visibility = ["PUBLIC"],
     deps = [
         "anyhow",
         "clap",
         "flate2",
-        "jwalk",
         "oci-spec",
-        # @oss-disable[end= ]: "serde",
-        # @oss-disable[end= ]: "serde_json",
+        "serde",
+        "serde_json",
         "tar",
         "tempfile",
         "thiserror",
