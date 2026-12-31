@@ -104,10 +104,7 @@ def _generic_impl(
                 "_plugins": ctx.attrs._plugins + (ctx.plugins[FeaturePluginPluginKind] if FeaturePluginPluginKind in ctx.plugins else []),
                 "_run_container": ctx.attrs._run_container,
             }
-            | {k: getattr(ctx.attrs, k) for k in attrs_selected_by_cfg if k != "build_appliance"}
-            | {
-                "build_appliance": ctx.attrs._layer_build_appliance,
-            },
+            | {k: getattr(ctx.attrs, k) for k in attrs_selected_by_cfg},
         ).promise.map(
             partial(
                 _generic_impl_with_layer,

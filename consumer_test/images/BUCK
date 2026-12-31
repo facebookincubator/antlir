@@ -1,0 +1,56 @@
+load("@antlir//antlir/antlir2/bzl:configured_alias.bzl", "antlir2_configured_alias")
+load("@antlir//antlir/antlir2/bzl/feature:defs.bzl", "feature")
+load("@antlir//antlir/antlir2/bzl/image:defs.bzl", "image")
+load("@antlir//antlir/antlir2/bzl/package:defs.bzl", "package")
+load(":defs.bzl", "configured_flavor")
+
+oncall("antlir_oss")
+
+# A real Fedora image. The PACKAGE file defaults this tree to fedora45, so
+# neither the layer nor the package that unpacks it names a flavor, and CI
+# reads /etc/os-release out of the result.
+image.layer(
+    name = "fedora",
+    features = [
+        feature.rpms_install(
+            rpms = [
+                "bash",
+                "fedora-release",
+            ]
+        ),
+    ],
+)
+
+package.unprivileged_dir(
+    name = "fedora.dir",
+    layer = ":fedora",
+)
+
+# Selects name flavors through our own registry rather than through
+# anything antlir defines.
+configured_flavor(
+    name = "flavor",
+    selected = select({
+        "//flavor:flavors[centos9]": "centos9",
+        "//flavor:flavors[fedora45]": "fedora45",
+        "//flavor:flavors[none]": "none",
+    }),
+)
+
+configured_flavor(
+    name = "fedora45",
+    incoming_transition = "//flavor:flavors[fedora45/transition/layer]",
+    selected = select({
+        "//flavor:flavors[centos9]": "centos9",
+        "//flavor:flavors[fedora45]": "fedora45",
+        "//flavor:flavors[none]": "none",
+    }),
+)
+
+# The old transitions still configure images, so a standard flavor has to
+# arrive through default_os as well.
+antlir2_configured_alias(
+    name = "centos9",
+    actual = ":flavor",
+    default_os = "centos9",
+)

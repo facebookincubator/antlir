@@ -8,8 +8,9 @@
 load("@prelude//tests:test_toolchain.bzl", "noop_test_toolchain")
 load("@prelude//toolchains:cxx.bzl", "system_cxx_toolchain")
 load("@prelude//toolchains:genrule.bzl", "system_genrule_toolchain")
-load("@prelude//toolchains:python.bzl", "system_python_bootstrap_toolchain", "system_python_toolchain")
+load("@prelude//toolchains:python.bzl", "system_python_bootstrap_toolchain")
 load("@prelude//toolchains:remote_test_execution.bzl", "remote_test_execution_toolchain")
+load(":python.bzl", "download_python_toolchain")
 load(":rust.bzl", "download_rust_toolchain")
 load(":template_placeholders.bzl", "cxx_toolchain_with_template_placeholders")
 
@@ -57,13 +58,14 @@ system_genrule_toolchain(
     visibility = ["PUBLIC"],
 )
 
-system_python_toolchain(
+download_python_toolchain(
     name = "python",
-    visibility = ["PUBLIC"],
-)
-
-system_python_bootstrap_toolchain(
-    name = "python_bootstrap",
+    version = "3.14.11",
+    release = "20261215",
+    checksums = {
+        "aarch64-unknown-linux-gnu": "0d5e1d3b73331d78d11d2d8653f20fb6efb1ac2fac62845cd7fdd87dc2da2758",
+        "x86_64-unknown-linux-gnu": "af8720bd1e0d71d84f3da6cbf0d8ac93fc1bc381e868f173c880a3f134bd0b19",
+    },
     visibility = ["PUBLIC"],
 )
 
@@ -91,23 +93,6 @@ download_rust_toolchain(
             "rustc": "f1d0b1dec81dab6f523cd098507763487b0d4bd7fd2c87582f154128719be03b",
         },
     },
-    visibility = ["PUBLIC"],
-)
-
-# The build appliance each OS builds its images with (antlir//antlir/antlir2/os:oses.bzl)
-[
-    alias(
-        name = "build-appliance-" + os,
-        actual = "antlir//flavor/{}:build-appliance".format(os),
-        visibility = ["PUBLIC"],
-    )
-    for os in ["centos9", "centos10", "debian-trixie", "ubuntu-noble", "ubuntu-stonking"]
-]
-
-# The build appliance package rules package with (antlir//antlir/antlir2/antlir2_packager:packager-appliance)
-alias(
-    name = "packager-appliance",
-    actual = "antlir//antlir/antlir2/antlir2_packager:packager-appliance.impl",
     visibility = ["PUBLIC"],
 )
 

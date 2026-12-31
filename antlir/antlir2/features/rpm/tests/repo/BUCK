@@ -289,7 +289,6 @@ all_rpms.append(
 
 local_repo(
     name = "test-repo-impl",
-    compress = "none",
     rpms = all_rpms,
     visibility = [
         "//antlir/antlir2/antlir2_depgraph/tests/...",

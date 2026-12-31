@@ -4,13 +4,14 @@
 # LICENSE file in the root directory of this source tree.
 
 load("@prelude//:paths.bzl", "paths")
-load("//antlir/antlir2/package_managers/dnf/rules:repo.bzl", "RepoInfo")
 load(
-    "//antlir/antlir2/package_managers/dnf/rules:rpm.bzl",
-    "RpmInfo",  # @unused Used as type
-    "package_href",
+    "//antlir/antlir2/bzl:types.bzl",
+    "FlavorDnfInfo",  # @unused Used as type
+    "FlavorInfo",  # @unused Used as type
+    "require_flavor_dnf_info",
 )
-load("//antlir/antlir2/package_managers/yum:repo.bzl", "YumRepoInfo")
+load("//antlir/antlir2/package_managers/yum:repo.bzl", "YumRepoInfo", "YumRepoSetInfo")
+load("//antlir/bzl:types.bzl", "types")
 
 LocalReposInfo = provider(
     fields = {
@@ -31,19 +32,6 @@ def add_repo_to_tree(
         tree[paths.join(repo_id, "gpg-keys", key.basename)] = key
     tree[paths.join(repo_id, "dnf_conf.json")] = dnf_conf_json
 
-def best_rpm_artifact(*, rpm_info: RpmInfo | Provider, reflink_flavor: str | None) -> Artifact:
-    if not reflink_flavor:
-        return rpm_info.raw_rpm
-    else:
-        # The default behavior is to fail the build if the flavor is reflinkable
-        # and the rpm does not have any reflinkable artifacts. This is a safety
-        # mechanism to ensure we don't silently regress rpm reflink support. If
-        # that regressed, installations would still succeed but be orders of
-        # magnitude slower, so instead we want to scream very loudly.
-        if reflink_flavor not in rpm_info.extents:
-            fail("{} does not have a reflinkable artifact for {}".format(rpm_info.nevra, reflink_flavor))
-        return rpm_info.extents[reflink_flavor]
-
 def _repodata_only_local_repos_impl(ctx: AnalysisContext) -> list[Provider]:
     """
     Produce a directory that contains a local copy of the available RPM repo's
@@ -54,29 +42,14 @@ def _repodata_only_local_repos_impl(ctx: AnalysisContext) -> list[Provider]:
 
     tree = {}
     for repo in ctx.attrs.repos:
-        # A local repository provides both while layers are moving over,
-        # and it should be read through the new one. Checking the old
-        # provider first would leave that path unexercised.
-        if YumRepoInfo in repo:
-            repo_info = repo[YumRepoInfo]
-            add_repo_to_tree(
-                tree,
-                repo_id = repo_info.dnf_safe_id,
-                repodata = repo_info.repodata,
-                gpg_keys = repo_info.gpg_keys,
-                dnf_conf_json = repo_info.dnf_conf_json,
-            )
-        elif RepoInfo in repo:
-            repo_info = repo[RepoInfo]
-            add_repo_to_tree(
-                tree,
-                repo_id = repo_info.id,
-                repodata = repo_info.repodata,
-                gpg_keys = repo_info.gpg_keys,
-                dnf_conf_json = repo_info.dnf_conf_json,
-            )
-        else:
-            fail("repo must provide RepoInfo or YumRepoInfo, got {}".format(repo))
+        repo_info = repo[YumRepoInfo]
+        add_repo_to_tree(
+            tree,
+            repo_id = repo_info.dnf_safe_id,
+            repodata = repo_info.repodata,
+            gpg_keys = repo_info.gpg_keys,
+            dnf_conf_json = repo_info.dnf_conf_json,
+        )
 
     # copied_dir instead of symlink_dir so that this can be directly bind
     # mounted into the container
@@ -89,119 +62,118 @@ def _repodata_only_local_repos_impl(ctx: AnalysisContext) -> list[Provider]:
 repodata_only_local_repos = anon_rule(
     impl = _repodata_only_local_repos_impl,
     attrs = {
-        "repos": attrs.list(attrs.dep()),
+        "repos": attrs.list(attrs.dep(providers = [YumRepoInfo])),
     },
     artifact_promise_mappings = {
         "repodatas": lambda x: x[LocalReposInfo].repos_dir,
     },
 )
 
-def _compiler_plan_to_local_repos_impl(actions: AnalysisActions, tx: ArtifactValue, dnf_available_repos: list, reflink_flavor: str | None, dir: OutputArtifact):
-    """
-    Dynamic action implementation that reads the transaction file and builds
-    the local repos directory.
-    """
-    tx_content = tx.read_json()
-    tree = {}
-
-    # collect all rpms keyed by repo, then nevra (only for old RepoInfo)
-    by_repo = {}
-    new_repo_ids = {}
-    all_repos_for_repodata = []
-    for repo_info in dnf_available_repos:
-        # repo_info can be RepoInfo or YumRepoInfo
-        if hasattr(repo_info, "all_rpms"):
-            # Old RepoInfo
-            by_repo[repo_info.id] = {"nevras": {}, "repo_info": repo_info}
-            for rpm_info in repo_info.all_rpms:
-                by_repo[repo_info.id]["nevras"][rpm_info.nevra] = rpm_info
-            all_repos_for_repodata.append((repo_info.id, repo_info))
-        else:
-            # YumRepoInfo - only repodata, no all_rpms, use sanitized label id
-            repo_id = repo_info.dnf_safe_id
-            new_repo_ids[repo_id] = repo_info
-            all_repos_for_repodata.append((repo_id, repo_info))
-
-    # all repodata is made available even if there are no rpms being
-    # installed from that repository, because of certain things *cough* chef
-    # *cough* that directly query dnf to make runtime decisions, and having
-    # only the necessary set of repositories cause it to make different,
-    # stupid, decisions
-    for repo_id, repo_i in all_repos_for_repodata:
-        add_repo_to_tree(
-            tree,
-            repo_id = repo_id,
-            repodata = repo_i.repodata,
-            gpg_keys = repo_i.gpg_keys,
-            dnf_conf_json = repo_i.dnf_conf_json,
-        )
-
-    for install in tx_content["install"]:
-        # If this rpm is being installed from a local file and not a repo,
-        # skip this materialize-into-a-repo logic
-        if install["repo"] == None:
-            continue
-
-        # If this install comes from a YumRepoInfo repo, skip old materialization
-        # (it will be handled by the new download logic)
-        if install["repo"] in new_repo_ids:
-            continue
-
-        nevra = "{name}-{epoch}:{version}-{release}.{arch}".format(**install["package"])
-
-        # The same exact NEVRA may appear in multiple repositories, and then
-        # we have no guarantee that dnf will resolve the transaction the
-        # same way, so we must look in every repo in addition to the one
-        # that was initially recorded
-        found = False
-        for repo in by_repo.values():
-            if nevra in repo["nevras"]:
-                repo_i = repo["repo_info"]
-                rpm_i = repo["nevras"][nevra]
-                tree[paths.join(repo_i.id, package_href(nevra, rpm_i.pkgid))] = best_rpm_artifact(
-                    rpm_info = rpm_i,
-                    reflink_flavor = reflink_flavor,
-                )
-                found = True
-
-        if not found:
-            # This should be impossible (but through dnf, all things are
-            # possible so jot that down) because the dnf transaction
-            # resolution will fail before we even get to this, but format a
-            # nice warning anyway.
-            # For YumRepoInfo repos we already skipped above, so this only applies to old repos
-            fail("'{}' does not appear in any repos".format(nevra))
-
-    # copied_dir instead of symlink_dir so that this can be directly bind
-    # mounted into the container
-    actions.copied_dir(dir, tree)
-    return []
-
-_compiler_plan_to_local_repos_dynamic = dynamic_actions(
-    impl = _compiler_plan_to_local_repos_impl,
-    attrs = {
-        "dir": dynattrs.output(),
-        "dnf_available_repos": dynattrs.value(list),
-        "reflink_flavor": dynattrs.value(str | None),
-        "tx": dynattrs.artifact_value(),
-    },
+# A layer's `dnf_*` attrs, as written. The layer hands these to dnf planners
+# untouched: they're adjustments to the flavor's defaults, and only the
+# feature that depends on the flavor can turn them into actual inputs. The
+# polymorphic attrs keep the layer rule's shapes (a repo_set, a list of
+# repos, a repo's logical_id as a string, and so on).
+DnfLayerAttrs = record(
+    available_repos = field(typing.Any, default = None),
+    additional_repos = field(typing.Any, default = None),
+    auto_additional_repos = field(list[Dependency], default = []),
+    exclude_repos = field(list[str], default = []),
+    excluded_rpms = field(list[str] | None, default = None),
+    versionlock = field(Artifact | None, default = None),
+    versionlock_extend = field(dict[str, str], default = {}),
 )
 
-def compiler_plan_to_local_repos(
-    *, ctx: AnalysisContext, identifier: str, dnf_available_repos: list[RepoInfo | Provider], tx: Artifact, reflink_flavor: str | None
-) -> Artifact:
-    """
-    Use the planned dnf transaction to build a directory of all the RPM repodata
-    and RPM blobs we need to perform the dnf installations in the image.
-    """
-    dir = ctx.actions.declare_output(identifier, "dnf_repos", dir = True, has_content_based_path = False)
+DnfInputs = record(
+    available_repos = list[Dependency],
+    excluded_rpms = list[str],
+    versionlock = Artifact | None,
+    versionlock_extend = dict[str, str],
+)
 
-    ctx.actions.dynamic_output_new(
-        _compiler_plan_to_local_repos_dynamic(
-            tx = tx,
-            dnf_available_repos = dnf_available_repos,
-            reflink_flavor = reflink_flavor,
-            dir = dir.as_output(),
-        ),
+def _extra_repo_name_to_repo(repo_name: str, dnf_info: FlavorDnfInfo) -> Dependency | None:
+    default_repos = list(dnf_info.default_repo_set[YumRepoSetInfo].repos.values())
+    extra_repos = list(dnf_info.default_extra_repo_set[YumRepoSetInfo].repos.values())
+
+    for repo in extra_repos:
+        if repo[YumRepoInfo].logical_id == repo_name:
+            return repo
+
+    for repo in default_repos:
+        if repo[YumRepoInfo].logical_id == repo_name:
+            return None
+
+    fail(
+        "Unknown extra repo: {}. Possible choices are {}".format(
+            repo_name,
+            [repo[YumRepoInfo].logical_id for repo in extra_repos],
+        )
     )
-    return dir
+
+def dnf_inputs(*, flavor: FlavorInfo, layer_attrs: DnfLayerAttrs, what: str) -> DnfInputs:
+    """The repos and pins a dnf planner gets: the flavor's defaults, as the
+    layer's `dnf_*` attrs adjust them."""
+    dnf_info = require_flavor_dnf_info(flavor, what)
+
+    # Copy the lists this mutates, since every dnf planner in a layer
+    # resolves the same layer attrs
+    dnf_available_repos = []
+    if types.is_list(layer_attrs.available_repos):
+        dnf_available_repos = list(layer_attrs.available_repos)
+    elif layer_attrs.available_repos != None:
+        dnf_available_repos = list(layer_attrs.available_repos[YumRepoSetInfo].repos.values())
+    else:
+        dnf_available_repos = list(dnf_info.default_repo_set[YumRepoSetInfo].repos.values())
+
+    dnf_additional_repos = layer_attrs.additional_repos or []
+    if not types.is_list(dnf_additional_repos):
+        dnf_additional_repos = [dnf_additional_repos]
+
+    dnf_additional_repos = dnf_additional_repos + layer_attrs.auto_additional_repos
+
+    for repo in dnf_additional_repos:
+        if types.is_string(repo):
+            extra_repo = _extra_repo_name_to_repo(repo, dnf_info)
+            if extra_repo != None:
+                dnf_available_repos.append(extra_repo)
+        elif YumRepoSetInfo in repo:
+            dnf_available_repos.extend(repo[YumRepoSetInfo].repos.values())
+        elif YumRepoInfo in repo:
+            dnf_available_repos.append(repo)
+        else:
+            fail("Unknown type for repo {} in dnf_additional_repos: ".format(repo))
+
+    for logical_id in layer_attrs.exclude_repos:
+        to_remove = None
+        for repo in dnf_available_repos:
+            if repo[YumRepoInfo].logical_id == logical_id:
+                to_remove = repo
+                break
+        if not to_remove:
+            fail(
+                "Logical id '{}' does not match any repo ({}), remove it".format(
+                    logical_id,
+                    [r[YumRepoInfo].logical_id for r in dnf_available_repos],
+                )
+            )
+        dnf_available_repos.remove(to_remove)
+
+    dnf_versionlock = layer_attrs.versionlock or dnf_info.default_versionlock
+    dnf_excluded_rpms = list(layer_attrs.excluded_rpms) if layer_attrs.excluded_rpms != None else list(dnf_info.default_excluded_rpms)
+
+    # rpmsign is missing a dependency: /usr/lib64/libtss2-rc.so.0
+    # (P557719932). This failure occurss because tpm2-tss provides
+    # /usr/lib64/libtss2-rc.so.0, but aziot-identity-service contains
+    # /usr/lib64/aziot-identity-service/libtss2-rc.so.0 and dnf will happily
+    # install that to satisfy the rpmsign dependency, even though it doesn't
+    # actually do that. Since aziot-identity-service isn't actually used
+    # anywhere, just exclude it
+    if "aziot-identity-service" not in dnf_excluded_rpms:
+        dnf_excluded_rpms.append("aziot-identity-service")
+
+    return DnfInputs(
+        available_repos = dnf_available_repos,
+        excluded_rpms = dnf_excluded_rpms,
+        versionlock = dnf_versionlock,
+        versionlock_extend = layer_attrs.versionlock_extend,
+    )

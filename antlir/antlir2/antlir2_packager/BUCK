@@ -249,7 +249,7 @@ alias(
     name = "packager-appliance",
     actual = internal_external(
         fb = "//antlir/antlir2/antlir2_packager/facebook:msdk-packager-appliance",
-        oss = "toolchains//:packager-appliance",
+        oss = ":packager-appliance.impl",
     ),
     visibility = ["PUBLIC"],
 )

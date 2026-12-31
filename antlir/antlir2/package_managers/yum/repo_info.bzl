@@ -40,6 +40,22 @@ YumRepoInfo = provider(
     }
 )
 
+def member_name(member: str) -> str:
+    """The package name in a `{name}_{epoch}:{version}-{release}_{arch}` member key.
+
+    Names contain underscores of their own, so this looks for the
+    underscore that starts the epoch rather than splitting on the first
+    one it finds.
+    """
+    for i in range(len(member)):
+        if member[i] != "_":
+            continue
+        rest = member[i + 1 :]
+        epoch = rest.split(":", 1)[0]
+        if ":" in rest and epoch.isdigit():
+            return member[:i]
+    fail("'{}' is not a member key".format(member))
+
 YumRepoSetInfo = provider(
     fields = {
         # Member repos keyed by target name. Dependencies rather than
