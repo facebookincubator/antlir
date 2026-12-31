@@ -10,6 +10,7 @@ load(
     "BuildApplianceInfo",  # @unused Used as type
     "FlavorInfo",
 )
+load("//antlir/antlir2/bzl/flavor:registry.bzl", "configured_flavor_alias")
 load(
     "//antlir/antlir2/features:feature_info.bzl",
     "FeatureAnalysis",
@@ -38,7 +39,7 @@ VERSIONLOCK_HARD_ENFORCE_SELECT = False
 
 # Every rpm feature depends on the configured flavor for its repos and
 # pins, the same way apt gets its default suite
-_FLAVOR = "antlir//antlir/antlir2/flavor:flavors[configured]"
+_FLAVOR = configured_flavor_alias()
 
 def _install_common(
     action: str,

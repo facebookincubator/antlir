@@ -10,6 +10,7 @@ load("//antlir/antlir2/antlir2_rootless:package.bzl", "get_antlir2_rootless")
 load("//antlir/antlir2/bzl:build_phase.bzl", "BuildPhase")
 load("//antlir/antlir2/bzl:platform.bzl", "rule_with_default_target_platform")
 load("//antlir/antlir2/bzl:types.bzl", "BuildAppliancePluginKind", "FlavorInfo", "LayerContents", "LayerInfo", "require_build_appliance")
+load("//antlir/antlir2/bzl/flavor:registry.bzl", "configured_flavor_alias")
 load("//antlir/antlir2/bzl/image:cfg.bzl", "attrs_selected_by_cfg", "cfg_attrs", "layer_cfg")
 load("//antlir/antlir2/bzl/package:oci.bzl", "OciLayersInfo", "oci_arch")
 load("//antlir/antlir2/os:oses.bzl", "OSES")
@@ -52,8 +53,8 @@ _build_appliance_flavor_attr = attrs.default_only(
         ),
         default = select({
             "//antlir/antlir2/os/package_manager:package_manager[apt]": None,
-            "//antlir/antlir2/os/package_manager:package_manager[dnf5]": "antlir//antlir/antlir2/flavor:flavors[configured]",
-            "//antlir/antlir2/os/package_manager:package_manager[dnf]": "antlir//antlir/antlir2/flavor:flavors[configured]",
+            "//antlir/antlir2/os/package_manager:package_manager[dnf5]": configured_flavor_alias(),
+            "//antlir/antlir2/os/package_manager:package_manager[dnf]": configured_flavor_alias(),
             "//antlir/antlir2/os/package_manager:package_manager[none]": None,
         }),
     )

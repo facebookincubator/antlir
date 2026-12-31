@@ -97,6 +97,9 @@ def _impl(ctx: AnalysisContext) -> list[Provider]:
         DefaultInfo(sub_targets = sub_targets),
     ]
 
+# Not a configuration rule: its repos and build appliance select on
+# constraints, so it can't be analysed unbound. The lean .cfg target next to
+# it carries what a registry needs.
 _flavor = rule(
     impl = _impl,
     attrs = _flavor_attrs,

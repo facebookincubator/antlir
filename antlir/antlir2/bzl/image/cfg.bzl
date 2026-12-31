@@ -12,6 +12,7 @@ distinct from the default target platform used by the `buck2 build`.
 load("//antlir/antlir2/antlir2_rootless:cfg.bzl", "rootless_cfg")
 load("//antlir/antlir2/bzl:platform.bzl", "arch_select")
 load("//antlir/antlir2/bzl:types.bzl", "BuildAppliancePluginKind", "FlavorInfo")
+load("//antlir/antlir2/bzl/flavor:registry.bzl", "configured_flavor_alias")
 # @oss-disable[end= ]: load("//antlir/antlir2/bzl/image/facebook:fb_cfg.bzl", "fb_cfg_attrs", "fb_refs", "fb_transition")
 load("//antlir/antlir2/cfg/llvm:defs.bzl", "llvm_cfg")
 load("//antlir/antlir2/cfg/systemd:defs.bzl", "systemd_cfg")
@@ -65,7 +66,7 @@ attrs_selected_by_cfg = {
     # prebuilt rpm image pulls the plugin for its initial facts.
     "flavor": attrs.dep(
         providers = [FlavorInfo],
-        default = "antlir//antlir/antlir2/flavor:flavors[configured]",
+        default = configured_flavor_alias(),
     ),
     "_exec_mode": attrs.default_only(
         attrs.string(
@@ -105,7 +106,7 @@ build_appliance_plugin_attrs = {
     "_build_appliance_flavor": attrs.default_only(
         attrs.dep(
             providers = [FlavorInfo],
-            default = "antlir//antlir/antlir2/flavor:flavors[configured]",
+            default = configured_flavor_alias(),
             pulls_plugins = [BuildAppliancePluginKind],
         )
     ),
