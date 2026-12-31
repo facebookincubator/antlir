@@ -61,12 +61,14 @@ prelude = native
 
 prelude.python_bootstrap_binary(
     name = "driver",
+    _python_bootstrap_toolchain = "antlir//antlir/antlir2/build_appliance:build_appliance_bootstrap_python",
     main = "driver.py",
     visibility = ["PUBLIC"],
 )
 
 prelude.python_bootstrap_binary(
     name = "resolve",
+    _python_bootstrap_toolchain = "antlir//antlir/antlir2/build_appliance:build_appliance_bootstrap_python",
     main = "resolve.py",
     visibility = ["PUBLIC"],
 )

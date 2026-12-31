@@ -118,6 +118,7 @@ hermetic_driver(
 
 prelude.python_bootstrap_binary(
     name = "dnf-driver",
+    _python_bootstrap_toolchain = "antlir//antlir/antlir2/build_appliance:build_appliance_bootstrap_python",
     main = "driver.py",
     deps = [
         ":antlir2_features_rpm_common",
@@ -132,6 +133,7 @@ prelude.python_bootstrap_library(
 
 prelude.python_bootstrap_binary(
     name = "resolve",
+    _python_bootstrap_toolchain = "antlir//antlir/antlir2/build_appliance:build_appliance_bootstrap_python",
     main = "resolve.py",
     visibility = ["PUBLIC"],
     deps = [
