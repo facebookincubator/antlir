@@ -59,11 +59,11 @@ Planner = record(
     kwargs = field(dict[str, typing.Any], default = {}),
     # plan requires access to the layer label
     label = field(bool, default = False),
-    # plan requires access to the layer's FlavorInfo
-    flavor = field(bool, default = False),
     # plan requires access to the layer up to this point
     parent_layer_contents = field(bool, default = False),
-    # plan requires access to dnf repos available to this layer
+    # plan requires the layer's `dnf_*` attrs, as a DnfLayerAttrs. Features
+    # that set this depend on the flavor themselves and resolve the attrs
+    # against its defaults, like apt reads its default suite.
     dnf = field(bool, default = False),
     # plan requires access to the build appliance for this layer
     build_appliance = field(bool, default = False),

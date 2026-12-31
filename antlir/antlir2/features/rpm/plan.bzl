@@ -8,12 +8,14 @@ load("//antlir/antlir2/bzl:layer_arg.bzl", "layer_arg")
 load(
     "//antlir/antlir2/bzl:types.bzl",
     "BuildApplianceInfo",  # @unused Used as type
-    "FlavorInfo",  # @unused Used as type
+    "FlavorInfo",
     "LayerContents",  # @unused Used as type
 )
 load(
     "//antlir/antlir2/bzl/dnf:defs.bzl",
+    "DnfLayerAttrs",  # @unused Used as type
     "add_repo_to_tree",
+    "dnf_inputs",
     "repodata_only_local_repos",
 )
 load(
@@ -30,18 +32,29 @@ def _plan_fn(
     ctx: AnalysisContext,
     identifier: str,
     feature: feature_record | typing.Any,
-    dnf_available_repos: list[Dependency],
+    flavor: FlavorInfo,
+    dnf_layer_attrs: DnfLayerAttrs,
     resolve_cmd: RunInfo,
     yum_repos: list[Dependency] | None = None,
     **kwargs,
 ) -> list[PlanInfo]:
+    # The flavor says which repos and pins its images install from, which
+    # the layer's `dnf_*` attrs may still adjust
+    inputs = dnf_inputs(
+        flavor = flavor,
+        layer_attrs = dnf_layer_attrs,
+        what = "feature '{}'".format(feature.feature_type),
+    )
     items = ctx.actions.declare_output(identifier, "rpm/items.json", has_content_based_path = False)
     items = ctx.actions.write_json(items, feature.analysis.data.items, with_inputs = True)
     res = plan(
         ctx = ctx,
         identifier = identifier,
         items = items,
-        dnf_available_repos = dnf_available_repos,
+        dnf_available_repos = inputs.available_repos,
+        dnf_versionlock = inputs.versionlock,
+        dnf_versionlock_extend = inputs.versionlock_extend,
+        dnf_excluded_rpms = inputs.excluded_rpms,
         yum_repos = yum_repos or [],
         resolve_cmd = resolve_cmd,
         **kwargs,
@@ -240,6 +253,7 @@ def rpm_planner(
     *,
     plan: Dependency,
     resolve_cmd: RunInfo,
+    flavor: Dependency,
     versionlock_hard_enforce: bool,
     yum_repos: list[Dependency] | None = None,
 ) -> Planner:
@@ -249,9 +263,9 @@ def rpm_planner(
         build_appliance = True,
         dnf = True,
         label = True,
-        flavor = False,
         target_arch = True,
         kwargs = {
+            "flavor": flavor[FlavorInfo],
             "plan": plan,
             "resolve_cmd": resolve_cmd,
             "versionlock_hard_enforce": versionlock_hard_enforce,

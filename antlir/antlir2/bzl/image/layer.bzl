@@ -15,11 +15,11 @@ load(
     "//antlir/antlir2/bzl:types.bzl",
     "BuildApplianceInfo",
     "FeatureInfo",
-    "FlavorDnfInfo",  # @unused Used as type
     "FlavorInfo",
     "LayerContents",
     "LayerInfo",
 )
+load("//antlir/antlir2/bzl/dnf:defs.bzl", "DnfLayerAttrs")
 load("//antlir/antlir2/bzl/feature:feature.bzl", "feature_attrs", "feature_rule", "reduce_features", "shared_features_attrs")
 load("//antlir/bzl:oss_shim.bzl", all_fbpkg_mounts = "ret_empty_list") # @oss-enable
 # @oss-disable[end= ]: load("//antlir/antlir2/bzl/image/facebook:fbpkg_mount_utils.bzl", "all_fbpkg_mounts")
@@ -36,7 +36,6 @@ load("//antlir/antlir2/package_managers/yum:repo.bzl", "YumRepoInfo", "YumRepoSe
 load("//antlir/bzl:build_defs.bzl", "config", "get_visibility")
 load("//antlir/bzl:constants.bzl", "REPO_CFG")
 load("//antlir/bzl:internal_external.bzl", "is_facebook")
-load("//antlir/bzl:types.bzl", "types")
 load(":cfg.bzl", "attrs_selected_by_cfg", "cfg_attrs", "layer_cfg")
 load(":depgraph.bzl", "build_depgraph", "feature_instances")
 load(":mount_types.bzl", "mount_record")  # @unused Used as type
@@ -271,92 +270,6 @@ def _impl(ctx: AnalysisContext) -> Promise:
         feature_anon_kwargs,
     ).promise.map(partial(_impl_with_features, ctx = ctx))
 
-def _extra_repo_name_to_repo(repo_name: str, dnf_info: FlavorDnfInfo) -> Dependency | None:
-    default_repos = list(dnf_info.default_repo_set[YumRepoSetInfo].repos.values())
-    extra_repos = list(dnf_info.default_extra_repo_set[YumRepoSetInfo].repos.values())
-
-    for repo in extra_repos:
-        if repo[YumRepoInfo].logical_id == repo_name:
-            return repo
-
-    for repo in default_repos:
-        if repo[YumRepoInfo].logical_id == repo_name:
-            return None
-
-    fail(
-        "Unknown extra repo: {}. Possible choices are {}".format(
-            repo_name,
-            [repo[YumRepoInfo].logical_id for repo in extra_repos],
-        )
-    )
-
-def _dnf_inputs(ctx: AnalysisContext, dnf_info: FlavorDnfInfo | None) -> struct | None:
-    """The repos and pins dnf planners get: the flavor's defaults, as this
-    layer's `dnf_*` attrs adjust them. None when the flavor isn't a dnf
-    flavor, since then there's nothing for those attrs to adjust."""
-    if not dnf_info:
-        return None
-
-    dnf_available_repos = []
-    if types.is_list(ctx.attrs.dnf_available_repos):
-        dnf_available_repos = ctx.attrs.dnf_available_repos
-    elif ctx.attrs.dnf_available_repos != None:
-        dnf_available_repos = list(ctx.attrs.dnf_available_repos[YumRepoSetInfo].repos.values())
-    else:
-        dnf_available_repos = list(dnf_info.default_repo_set[YumRepoSetInfo].repos.values())
-
-    dnf_additional_repos = ctx.attrs.dnf_additional_repos or []
-    if not types.is_list(dnf_additional_repos):
-        dnf_additional_repos = [dnf_additional_repos]
-
-    dnf_additional_repos = dnf_additional_repos + ctx.attrs._dnf_auto_additional_repos
-
-    for repo in dnf_additional_repos:
-        if types.is_string(repo):
-            extra_repo = _extra_repo_name_to_repo(repo, dnf_info)
-            if extra_repo != None:
-                dnf_available_repos.append(extra_repo)
-        elif YumRepoSetInfo in repo:
-            dnf_available_repos.extend(repo[YumRepoSetInfo].repos.values())
-        elif YumRepoInfo in repo:
-            dnf_available_repos.append(repo)
-        else:
-            fail("Unknown type for repo {} in dnf_additional_repos: ".format(repo))
-
-    for logical_id in ctx.attrs.dnf_exclude_repos:
-        to_remove = None
-        for repo in dnf_available_repos:
-            if repo[YumRepoInfo].logical_id == logical_id:
-                to_remove = repo
-                break
-        if not to_remove:
-            fail(
-                "Logical id '{}' does not match any repo ({}), remove it".format(
-                    logical_id,
-                    [r[YumRepoInfo].logical_id for r in dnf_available_repos],
-                )
-            )
-        dnf_available_repos.remove(to_remove)
-
-    dnf_versionlock = ctx.attrs.dnf_versionlock or dnf_info.default_versionlock
-    dnf_excluded_rpms = list(ctx.attrs.dnf_excluded_rpms) if ctx.attrs.dnf_excluded_rpms != None else list(dnf_info.default_excluded_rpms)
-
-    # rpmsign is missing a dependency: /usr/lib64/libtss2-rc.so.0
-    # (P557719932). This failure occurss because tpm2-tss provides
-    # /usr/lib64/libtss2-rc.so.0, but aziot-identity-service contains
-    # /usr/lib64/aziot-identity-service/libtss2-rc.so.0 and dnf will happily
-    # install that to satisfy the rpmsign dependency, even though it doesn't
-    # actually do that. Since aziot-identity-service isn't actually used
-    # anywhere, just exclude it
-    if "aziot-identity-service" not in dnf_excluded_rpms:
-        dnf_excluded_rpms.append("aziot-identity-service")
-
-    return struct(
-        available_repos = dnf_available_repos,
-        excluded_rpms = dnf_excluded_rpms,
-        versionlock = dnf_versionlock,
-    )
-
 def _impl_with_features(features: ProviderCollection, *, ctx: AnalysisContext) -> list[Provider]:
     flavor = None
     if ctx.attrs.parent_layer and ctx.attrs.flavor:
@@ -374,7 +287,6 @@ def _impl_with_features(features: ProviderCollection, *, ctx: AnalysisContext) -
         flavor = ctx.attrs.parent_layer[LayerInfo].flavor
     if not flavor:
         flavor = ctx.attrs.flavor
-    flavor_info = flavor[FlavorInfo] if flavor else None
     build_appliance = ctx.attrs.build_appliance
 
     # Expose a number of things as sub-targets for both humans doing `buck
@@ -396,7 +308,17 @@ def _impl_with_features(features: ProviderCollection, *, ctx: AnalysisContext) -
     for plugin in plugin_list:
         all_plugins[str(plugin.label.raw_target())] = plugin[FeaturePluginInfo]
 
-    dnf_inputs = _dnf_inputs(ctx, flavor_info.package_manager_info.dnf if flavor_info else None)
+    # Dnf planners depend on the flavor themselves, so they only need the
+    # layer's `dnf_*` adjustments to its defaults (see `dnf_inputs`)
+    dnf_layer_attrs = DnfLayerAttrs(
+        available_repos = ctx.attrs.dnf_available_repos,
+        additional_repos = ctx.attrs.dnf_additional_repos,
+        auto_additional_repos = ctx.attrs._dnf_auto_additional_repos,
+        exclude_repos = ctx.attrs.dnf_exclude_repos,
+        excluded_rpms = ctx.attrs.dnf_excluded_rpms,
+        versionlock = ctx.attrs.dnf_versionlock,
+        versionlock_extend = ctx.attrs.dnf_versionlock_extend,
+    )
 
     # The image build is split into phases based on features' `build_phase`
     # property.
@@ -498,8 +420,6 @@ def _impl_with_features(features: ProviderCollection, *, ctx: AnalysisContext) -
                 kwargs = {}
                 if planner.label:
                     kwargs["label"] = ctx.label
-                if planner.flavor:
-                    kwargs["flavor"] = flavor_info
                 if planner.build_appliance:
                     kwargs["build_appliance"] = build_appliance[BuildApplianceInfo]
                 if planner.target_arch:
@@ -507,19 +427,7 @@ def _impl_with_features(features: ProviderCollection, *, ctx: AnalysisContext) -
                 if planner.parent_layer_contents:
                     kwargs["parent_layer_contents"] = layer
                 if planner.dnf:
-                    if not dnf_inputs:
-                        fail(
-                            "feature '{}' requires a dnf flavor, but this layer's flavor is {}".format(
-                                feature.feature_type,
-                                flavor_info.label.raw_target() if flavor_info else "not set",
-                            )
-                        )
-                    kwargs |= {
-                        "dnf_available_repos": dnf_inputs.available_repos,
-                        "dnf_excluded_rpms": dnf_inputs.excluded_rpms,
-                        "dnf_versionlock": dnf_inputs.versionlock,
-                        "dnf_versionlock_extend": ctx.attrs.dnf_versionlock_extend,
-                    }
+                    kwargs["dnf_layer_attrs"] = dnf_layer_attrs
                 for id in planner.previous_phase_plans:
                     if id not in previous_phase_plans:
                         fail("previous_phase_plan '{}' does not exist".format(id))
