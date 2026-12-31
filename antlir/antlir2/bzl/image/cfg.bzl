@@ -61,7 +61,7 @@ attrs_selected_by_cfg = {
     ),
     "flavor": attrs.dep(
         providers = [FlavorInfo],
-        default = select({os.select_key: os.flavor for os in OSES}),
+        default = "antlir//antlir/antlir2/flavor:flavors[configured]",
     ),
     "_exec_mode": attrs.default_only(
         attrs.string(

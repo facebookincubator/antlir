@@ -63,6 +63,7 @@ def test_rpms(
         dnf_excluded_rpms = dnf_excluded_rpms,
         dnf_available_repos = dnf_available_repos,
         build_appliance = build_appliance,
+        # default_os = "centos8",
     )
     image_sh_test(
         name = name,
