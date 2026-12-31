@@ -35,4 +35,5 @@ repo(
             "type": "manifold",
         },
     },
+    visibility = ["PUBLIC"],
 )

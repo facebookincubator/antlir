@@ -36,7 +36,11 @@ _FLAVORS_DUAL_ARCH = [
         "//antlir/antlir2/facebook/flavor/centos10:centos10",
         "//antlir/antlir2/facebook/flavor/eln:eln",
     ],
-    oss = [],
+    oss = [
+        "//flavor/centos10:centos10",
+        "//flavor/centos9:centos9",
+        "//flavor/eln:eln",
+    ],
 )
 
 _FLAVORS_X86_64 = internal_external(
