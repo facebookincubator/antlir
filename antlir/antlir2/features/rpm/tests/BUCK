@@ -166,6 +166,17 @@ feature.new(
     ],
 )
 
+# `test_rpms` puts this under from-scratch ELN layers; see defs.bzl
+image.layer(
+    name = "bash-parent",
+    features = [
+        feature.rpms_install(rpms = ["bash"]),
+    ],
+    visibility = [
+        "//antlir/antlir2/features/rpm/tests/...",
+    ],
+)
+
 simple = test_rpms(
     name = "simple",
     also_eln_dnf5 = True,

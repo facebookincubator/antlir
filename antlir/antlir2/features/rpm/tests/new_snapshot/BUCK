@@ -18,10 +18,11 @@ test_rpms(
         feature.rpms_install(
             rpms = [
                 "basesystem",
+                "python3",
                 "rpm",
             ],
             yum_repos = [
-                "fbcode//antlir/antlir2/package_managers/yum:centos-stream/10/BaseOS",
+                "antlir//antlir/antlir2/package_managers/yum:centos-stream/10/BaseOS",
             ],
         ),
     ],
@@ -31,7 +32,7 @@ test_rpms(
     name = "live-repos-in-layer",
     dnf_additional_repos = [],
     dnf_available_repos = [
-        "fbcode//antlir/antlir2/package_managers/yum:centos-stream/10/BaseOS",
+        "antlir//antlir/antlir2/package_managers/yum:centos-stream/10/BaseOS",
     ],
     expected = expected_t(
         installed = [
@@ -42,6 +43,7 @@ test_rpms(
         feature.rpms_install(
             rpms = [
                 "basesystem",
+                "python3",
                 "rpm",
             ],
         ),

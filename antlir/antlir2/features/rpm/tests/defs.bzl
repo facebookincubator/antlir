@@ -93,7 +93,7 @@ def test_rpms(
     name: str,
     expected: expected_t,
     features: list[typing.Any] = [],
-    parent_layer: str | None = None,
+    parent_layer: str | Select | None = None,
     dnf_additional_repos: list[str] = ["//antlir/antlir2/features/rpm/tests/repo:test-repo"],
     dnf_available_repos: str | list[str] | None = None,
     dnf_versionlock: str | None = None,
@@ -103,6 +103,18 @@ def test_rpms(
     also_eln_dnf5: bool = False,
     build_appliance: str | None = None,
 ):
+    if also_eln_dnf5 and parent_layer == None:
+        # ELN's bash and glibc require each other, and the rpm in the
+        # CentOS 10 build appliance (which ELN piggybacks on in OSS)
+        # breaks that cycle by installing bash before glibc. A scriptlet
+        # that runs in the gap, like crypto-policies' %prein, then finds
+        # /bin/sh without its ELF interpreter and fails with ENOENT.
+        # Installing bash in a parent layer closes the gap before any
+        # scriptlet here can run.
+        parent_layer = select({
+            "DEFAULT": None,
+            "antlir//antlir/antlir2/os:eln": "//antlir/antlir2/features/rpm/tests:bash-parent",
+        })
     image.layer(
         name = name + "--layer",
         parent_layer = parent_layer,
