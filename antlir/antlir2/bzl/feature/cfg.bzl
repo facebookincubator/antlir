@@ -8,12 +8,19 @@ Simple buck2 configuration transition that marks all features as building with
 dnf.
 """
 
-load("//antlir/antlir2/os:cfg.bzl", "os_transition", "os_transition_refs")
+load("//antlir/antlir2/os:cfg.bzl", "flavor_transition", "os_transition", "os_transition_refs")
 
 def _impl(platform: PlatformInfo, refs: struct, attrs: struct) -> PlatformInfo:
     constraints = platform.configuration.constraints
 
-    if attrs.default_os:
+    if attrs.default_flavor:
+        constraints = flavor_transition(
+            default_flavor = attrs.default_flavor,
+            refs = refs,
+            constraints = constraints,
+            overwrite = False,
+        )
+    elif attrs.default_os:
         constraints = os_transition(
             default_os = attrs.default_os,
             refs = refs,
@@ -37,7 +44,7 @@ def _impl(platform: PlatformInfo, refs: struct, attrs: struct) -> PlatformInfo:
 
 feature_cfg = transition(
     impl = _impl,
-    attrs = ["default_os"],
+    attrs = ["default_os", "default_flavor"],
     refs = {
         "package_manager_dnf": "antlir//antlir/antlir2/os/package_manager:package_manager[dnf]",
     }

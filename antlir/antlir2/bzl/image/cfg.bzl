@@ -16,7 +16,7 @@ load("//antlir/antlir2/bzl/flavor:registry.bzl", "configured_flavor_alias")
 # @oss-disable[end= ]: load("//antlir/antlir2/bzl/image/facebook:fb_cfg.bzl", "fb_cfg_attrs", "fb_refs", "fb_transition")
 load("//antlir/antlir2/cfg/llvm:defs.bzl", "llvm_cfg")
 load("//antlir/antlir2/cfg/systemd:defs.bzl", "systemd_cfg")
-load("//antlir/antlir2/os:cfg.bzl", "os_transition", "os_transition_refs")
+load("//antlir/antlir2/os:cfg.bzl", "flavor_transition", "os_transition", "os_transition_refs")
 load("//antlir/antlir2/os/package_manager:defs.bzl", "package_manager_selected_attr")
 load("//antlir/bzl:internal_external.bzl", "is_facebook")
 load("//antlir/bzl:oss_shim.bzl", fb_cfg_attrs = "empty_dict", fb_refs = "empty_dict", fb_transition = "ret_none") # @oss-enable
@@ -24,6 +24,11 @@ load("//antlir/bzl:oss_shim.bzl", fb_cfg_attrs = "empty_dict", fb_refs = "empty_
 def cfg_attrs():
     return (
         {
+            "default_flavor": attrs.option(
+                attrs.string(),
+                default = None,
+                doc = "Name in this repo's flavor registry, which antlir core need not know about. Wins over default_os.",
+            ),
             "default_os": attrs.option(
                 attrs.string(),
                 default = None,
@@ -132,7 +137,14 @@ def build_appliance_transition(*, constraints: dict, refs: struct, explicit: boo
 def _impl(platform: PlatformInfo, refs: struct, attrs: struct) -> PlatformInfo:
     constraints = platform.configuration.constraints
 
-    if attrs.default_os:
+    if attrs.default_flavor:
+        constraints = flavor_transition(
+            default_flavor = attrs.default_flavor,
+            refs = refs,
+            constraints = constraints,
+            overwrite = False,
+        )
+    elif attrs.default_os:
         # The rule transition to set the default antlir2 OS only happens if the
         # target has not been configured for a specific OS yet. This way the dep
         # transition takes precedence - in other words, the default_os attribute

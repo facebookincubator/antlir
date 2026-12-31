@@ -36,6 +36,22 @@ def _set_flavor(constraints, registry, name: str):
         value = flavor[ConstraintValueInfo]
         constraints[value.setting.label] = value
 
+def flavor_transition(*, default_flavor: str, constraints, refs: struct, overwrite: bool = False):
+    """Configure for a flavor in this repo's registry, by registry name.
+
+    Core doesn't know these names in advance, so an unknown one fails here
+    with the registry it was looked up in rather than silently building
+    with none.
+    """
+    registry = refs.flavors
+    configuration = registry[DefaultInfo].sub_targets.get(default_flavor + "/configuration")
+    if not configuration:
+        fail("flavor '{}' is not in the registry at {}".format(default_flavor, registry.label.raw_target()))
+    setting = registry[ConstraintSettingInfo]
+    if overwrite or setting.label not in constraints:
+        constraints.update(configuration[ConfigurationInfo].constraints)
+    return constraints
+
 def os_transition(*, default_os: str, constraints, refs: struct, overwrite: bool = False):
     os = getattr(refs, "os." + default_os)[OsVersionInfo]
     os_constraint = os.constraint[ConstraintValueInfo]
