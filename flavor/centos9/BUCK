@@ -3,7 +3,7 @@ load("//antlir/bzl:build_defs.bzl", "buck_genrule", "http_archive")
 load("//antlir/antlir2/bzl/image:defs.bzl", "image")
 load("//antlir/antlir2/bzl/package:defs.bzl", "package")
 load("//antlir/antlir2/bzl/image:build_appliance.bzl", "build_appliance")
-load("//antlir/antlir2/package_managers/dnf/rules:repo.bzl", "repo_set")
+load("//antlir/antlir2/package_managers/yum:repo.bzl", "repo_set")
 
 repo_set(
     name = "empty-repo-set",

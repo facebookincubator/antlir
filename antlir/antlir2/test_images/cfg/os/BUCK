@@ -197,7 +197,6 @@ all_rpms = []
 
 local_repo(
     name = "repo",
-    compress = "none",
     rpms = all_rpms,
     visibility = [],
 )

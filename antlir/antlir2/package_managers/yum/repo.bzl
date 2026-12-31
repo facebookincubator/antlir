@@ -176,6 +176,7 @@ def _repo_impl(ctx: AnalysisContext) -> list[Provider]:
                 ],
                 "package_aliases_subtargets": [DefaultInfo(sub_targets = alias_subtargets)],
                 "packages": [DefaultInfo(sub_targets = member_subtargets)],
+                "plain_repodata": [DefaultInfo(repodata.dir)],
                 "repodata": [DefaultInfo(repodata_with_solv)],
             }
         ),
