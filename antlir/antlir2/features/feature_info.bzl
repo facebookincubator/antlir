@@ -106,7 +106,9 @@ FeatureAnalysis = provider(
         # Arbitrary feature record type (the antlir2 compiler must be able to
         # deserialize this)
         "data": provider_field(typing.Any),
-        # Arbitrary JSON files that will be inserted into the facts db
+        # FactsUpdate JSON files applied to the facts db: either a list of
+        # facts to add, or an object with facts to add, keys to remove and
+        # partial facts to update
         "extend_facts_json": provider_field(list[Artifact], default = []),
         "feature_type": provider_field(str),
         # Function that will be called to update the 'supplements' map of the
@@ -141,6 +143,8 @@ MultiFeatureAnalysis = provider(
 
 PlanInfo = provider(
     fields = {
+        # FactsUpdate JSON files for what the planned transaction does to
+        # the facts db, in the shape FeatureAnalysis.extend_facts_json takes
         "extend_facts_json": provider_field(list[Artifact], default = []),
         "hidden": provider_field(ArgLike, default = []),
         # Unique string identifying this plan artifact for retrieval by the feature
