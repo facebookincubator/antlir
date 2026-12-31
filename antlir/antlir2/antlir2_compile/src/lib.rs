@@ -16,7 +16,9 @@ use std::os::fd::AsRawFd;
 use std::path::Path;
 use std::path::PathBuf;
 use std::str::FromStr;
+use std::sync::Mutex;
 
+use antlir2_facts::fact::FactsUpdate;
 use antlir2_features::Feature;
 use buck_label::Label;
 use cap_std::fs::Dir;
@@ -110,6 +112,11 @@ pub struct CompilerContext {
     /// output artifacts that the compile action is responsible for
     /// writing; they are not paths inside the image.
     compile_outputs: HashMap<String, HashMap<String, PathBuf>>,
+    /// Facts updates features reported while compiling, in the order they
+    /// reported them. The compile command applies them once every feature
+    /// in the phase has run, since it doesn't write the output database
+    /// until then.
+    facts_updates: Mutex<Vec<FactsUpdate>>,
     /// Whether files copied into the image from the build host take the
     /// source's times. Not when the layer records modification times
     /// (cad-stack), as the host's would make it differ from build to build.
@@ -142,6 +149,7 @@ impl CompilerContext {
             root: root_fd,
             plans,
             compile_outputs,
+            facts_updates: Mutex::new(Vec::new()),
             copy_host_times,
         })
     }
@@ -181,6 +189,31 @@ impl CompilerContext {
     /// keyed by output name.
     pub fn compile_outputs(&self, feature_id: &str) -> Option<&HashMap<String, PathBuf>> {
         self.compile_outputs.get(feature_id)
+    }
+
+    /// Report facts this feature changed in a way its planner couldn't have
+    /// known about, for the compile command to apply to the phase's facts
+    /// database. This is the exception rather than the way facts normally
+    /// arrive: a planner that resolves a transaction already knows exactly
+    /// what it will do, and files, users and systemd units get walked out
+    /// of the finished layer either way.
+    pub fn record_facts_update(&self, update: FactsUpdate) {
+        self.facts_updates
+            .lock()
+            .expect("nothing panics while holding the facts updates")
+            .push(update);
+    }
+
+    /// Everything features reported through
+    /// [`record_facts_update`](Self::record_facts_update), for the compile
+    /// command that owns the database.
+    pub fn take_facts_updates(&self) -> Vec<FactsUpdate> {
+        std::mem::take(
+            &mut self
+                .facts_updates
+                .lock()
+                .expect("nothing panics while holding the facts updates"),
+        )
     }
 
     /// Join a (possibly absolute) path with the root directory of the image

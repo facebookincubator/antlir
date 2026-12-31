@@ -1,7 +1,12 @@
 load("//antlir/antlir2/features:defs.bzl", "feature_impl")
-load("//antlir/bzl:build_defs.bzl", "rust_binary")
+load("//antlir/bzl:build_defs.bzl", "rust_binary", "rust_library")
 
 oncall("antlir")
+
+rust_library(
+    name = "dpkg_status",
+    srcs = ["dpkg_status.rs"],
+)
 
 feature_impl(
     name = "apt",
@@ -9,6 +14,8 @@ feature_impl(
         "anyhow",
         "memfd",
         "serde_json",
+        ":dpkg_status",
+        "//antlir/antlir2/antlir2_facts:antlir2_facts",
         "//antlir/antlir2/antlir2_isolate:antlir2_isolate",
         "//antlir/buck2/buck_label:buck_label",
         "//antlir/util/cli/json_arg:json_arg",
@@ -31,6 +38,22 @@ rust_binary(
         "//antlir/antlir2/antlir2_rootless:antlir2_rootless",
         "//antlir/buck2/buck_label:buck_label",
         "//antlir/util/cli/json_arg:json_arg",
+    ],
+)
+
+rust_binary(
+    name = "initial-facts",
+    srcs = ["initial_facts.rs"],
+    visibility = ["PUBLIC"],
+    deps = [
+        "anyhow",
+        "clap",
+        "serde_json",
+        "tracing",
+        "tracing-subscriber",
+        ":dpkg_status",
+        "//antlir/antlir2/antlir2_facts:antlir2_facts",
+        "//antlir/antlir2/antlir2_rootless:antlir2_rootless",
     ],
 )
 

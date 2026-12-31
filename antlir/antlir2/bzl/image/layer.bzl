@@ -59,7 +59,6 @@ def _compile(
     plans: typing.Any,
     hidden_deps: typing.Any,
     parent_facts_db: Artifact | None = None,
-    build_appliance: BuildApplianceInfo | Provider | None = None,
     # Struct holding the compile outputs requested by this phase's
     # features (see FeatureAnalysis.compile_output_names): a JSON artifact
     # listing, per feature instance id, the output names and the
@@ -138,14 +137,12 @@ def _compile(
             out_arg,
             cmd_args("--rootless") if rootless else cmd_args(),
             cmd_args(target_arch, format = "--target-arch={}"),
-            cmd_args(ctx.attrs._package_manager, format = "--package-manager={}"),
             [cmd_args(plugin.plugin, format = "--plugin={}", hidden = [plugin.libs]) for plugin in plugins],
             cmd_args(topo_features, format = "--features={}"),
             cmd_args(plans, format = "--plans={}"),
             cmd_args(working_format, format = "--working-format={}"),
             cmd_args(parent_facts_db, format = "--parent-facts-db={}") if parent_facts_db else cmd_args(),
             cmd_args(facts_db_out.as_output(), format = "--facts-db-out={}"),
-            cmd_args(build_appliance.dir, format = "--build-appliance={}") if build_appliance else cmd_args(),
             cmd_args(compile_outputs, format = "--compile-outputs={}") if compile_outputs else cmd_args(),
             hidden = hidden_deps + [artifact.as_output() for artifact in compile_output_artifacts],
         ),
@@ -496,7 +493,6 @@ def _impl_with_features(features: ProviderCollection, *, ctx: AnalysisContext) -
             plans = plans,
             hidden_deps = compile_feature_hidden_deps,
             parent_facts_db = facts_db,
-            build_appliance = build_appliance[BuildApplianceInfo],
             compile_outputs = compile_outputs,
             compile_output_artifacts = compile_output_artifacts,
         )

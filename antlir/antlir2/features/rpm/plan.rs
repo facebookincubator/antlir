@@ -55,6 +55,8 @@ struct Args {
     versionlock_hard_enforce: bool,
     #[clap(long)]
     out: PathBuf,
+    #[clap(long)]
+    facts_out: PathBuf,
 }
 
 enum Parent {
@@ -115,6 +117,7 @@ fn main() -> Result<()> {
     // privileged section. Even if the process crashes, this ensures no
     // root-owned files are left in buck-out.
     File::create(&args.out).context("while creating output file")?;
+    File::create(&args.facts_out).context("while creating facts output file")?;
 
     if args.rootless {
         antlir2_rootless::unshare_new_userns().context("while setting up userns")?;
@@ -136,7 +139,7 @@ fn main() -> Result<()> {
         internal_only_options: Default::default(),
         versionlock_hard_enforce: args.versionlock_hard_enforce,
     };
-    let tx = rpm
+    let (tx, facts) = rpm
         .plan(DriverContext::plan(
             args.label,
             parent.path().map(Path::to_owned),
@@ -154,5 +157,8 @@ fn main() -> Result<()> {
         .context("while planning transaction")?;
     let out = BufWriter::new(File::create(&args.out).context("while opening output file")?);
     serde_json::to_writer(out, &tx).context("while serializing plan")?;
+    let facts_out =
+        BufWriter::new(File::create(&args.facts_out).context("while opening facts output file")?);
+    serde_json::to_writer(facts_out, &facts).context("while serializing facts update")?;
     Ok(())
 }

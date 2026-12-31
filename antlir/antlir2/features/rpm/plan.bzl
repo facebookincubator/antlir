@@ -68,9 +68,11 @@ def plan_info(res: struct) -> PlanInfo:
         output = res.plan_json,
         hidden = res.hidden,
         sub_artifacts = {
+            "facts": res.facts_file,
             "repodatas": res.repodatas,
             "tx": res.tx_file,
         },
+        extend_facts_json = [res.facts_file],
     )
 
 def _build_final_repos_impl(
@@ -179,6 +181,7 @@ def plan(
     versionlock_hard_enforce: bool,
 ) -> struct:
     tx = ctx.actions.declare_output(identifier, "rpm/transaction.json", has_content_based_path = False)
+    facts = ctx.actions.declare_output(identifier, "rpm/facts.json", has_content_based_path = False)
 
     # Merge layer repos and feature-attached yum repos
     all_repos = dnf_available_repos + (yum_repos or [])
@@ -211,6 +214,7 @@ def plan(
             cmd_args(resolve_cmd, format = "--resolve-cmd={}"),
             "--versionlock-hard-enforce" if versionlock_hard_enforce else cmd_args(),
             cmd_args(tx.as_output(), format = "--out={}"),
+            cmd_args(facts.as_output(), format = "--facts-out={}"),
         ),
         category = "rpm_plan",
         identifier = identifier,
@@ -247,6 +251,7 @@ def plan(
         plan_json = plan_json,
         hidden = [out],
         tx_file = tx,
+        facts_file = facts,
     )
 
 def rpm_planner(
