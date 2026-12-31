@@ -51,7 +51,7 @@ kwargs, sources and deps into a JSON struct readable by the compiler. This
 function must then be added to the `_anon_rules` map in this file.
 """
 
-load("//antlir/antlir2/bzl:types.bzl", "FeatureInfo")
+load("//antlir/antlir2/bzl:types.bzl", "BuildAppliancePluginKind", "FeatureInfo")
 load("//antlir/antlir2/bzl/image:cfg.bzl", "cfg_attrs")
 load("//antlir/antlir2/features:defs.bzl", "FeaturePluginPluginKind")
 load("//antlir/antlir2/features:feature_info.bzl", "FeatureAnalysis", "MultiFeatureAnalysis", "feature_record")
@@ -230,98 +230,137 @@ _nestable_value = attrs.one_of(
 )
 nestable_value = _nestable_value
 
-# allow None to be intermixed in the features list so that a `select` is
-# able to do nothing for certain configurations
-_nested_feature_type = attrs.option(
-    attrs.one_of(
-        attrs.dep(
-            providers = [FeatureInfo],
-            pulls_and_pushes_plugins = [FeaturePluginPluginKind],
-            doc = "feature targets to include",
-        ),
-        attrs.tuple(
-            attrs.string(doc = "ParseTimeFeature.feature_type"),
-            attrs.one_of(
-                attrs.plugin_dep(
-                    kind = FeaturePluginPluginKind,
-                    doc = "ParseTimeFeature.plugin",
-                ),
-                attrs.label(),
+# The plugin kinds that may travel through a feature to the rule that
+# runs them. This list is the whole policy: the attrs below propagate
+# nothing by default, so a new kind doesn't reach layers until it's
+# named here and in the `uses_plugins` of a rule that runs it.
+feature_plugin_kinds = [FeaturePluginPluginKind, BuildAppliancePluginKind]
+
+def feature_rule_attrs(*, pulls_plugins: list = [], propagates_plugins: list = []) -> dict:
+    """The features attrs for a rule that builds features.
+
+    Plugins are how a target hands an exec-configured tool to the rule
+    that runs it, whether that's a feature's own implementation or the
+    build appliance of a flavor it depends on. Neither list defaults
+    to anything, because the rule taking these attrs is the one that
+    knows whether it's a conduit or a boundary.
+
+    Anything that provides `FeatureInfo` for someone else to include
+    propagates the kinds above, which is what `shared_features_attrs`
+    does. A rule that actually runs the tools instead pulls the kinds
+    it uses and pushes none of them on: a layer that clones or extracts
+    from another one must not inherit the appliance that layer pulled
+    in alongside its own, since the two need not even be for the same
+    OS. Pulling isn't using, though, so that rule still has to name the
+    same kinds in its own `uses_plugins` before buck will configure
+    them as exec deps.
+    """
+
+    def dep(**kwargs):
+        return attrs.dep(pulls_plugins = pulls_plugins, pulls_and_pushes_plugins = propagates_plugins, **kwargs)
+
+    # allow None to be intermixed in the features list so that a `select` is
+    # able to do nothing for certain configurations
+    nested_feature_type = attrs.option(
+        attrs.one_of(
+            dep(
+                providers = [FeatureInfo],
+                doc = "feature targets to include",
             ),
-            attrs.dict(
-                attrs.string(),
+            attrs.tuple(
+                attrs.string(doc = "ParseTimeFeature.feature_type"),
                 attrs.one_of(
                     attrs.plugin_dep(
                         kind = FeaturePluginPluginKind,
-                        doc = "ParseTimeFeature.uses_plugins",
+                        doc = "ParseTimeFeature.plugin",
                     ),
                     attrs.label(),
                 ),
-            ),
-            attrs.dict(attrs.string(), _nestable_value, doc = "kwargs"),
-            attrs.dict(
-                attrs.string(),
-                attrs.one_of(
-                    attrs.dep(),
+                attrs.dict(
+                    attrs.string(),
+                    attrs.one_of(
+                        attrs.plugin_dep(
+                            kind = FeaturePluginPluginKind,
+                            doc = "ParseTimeFeature.uses_plugins",
+                        ),
+                        attrs.label(),
+                    ),
+                ),
+                attrs.dict(attrs.string(), _nestable_value, doc = "kwargs"),
+                attrs.dict(
+                    attrs.string(),
+                    attrs.one_of(
+                        dep(),
+                        attrs.source(),
+                    ),
+                    doc = "ParseTimeFeature.deps_or_srcs",
+                ),
+                attrs.dict(
+                    attrs.string(),
                     attrs.source(),
+                    doc = "ParseTimeFeature.srcs",
                 ),
-                doc = "ParseTimeFeature.deps_or_srcs",
-            ),
-            attrs.dict(
-                attrs.string(),
-                attrs.source(),
-                doc = "ParseTimeFeature.srcs",
-            ),
-            attrs.dict(
-                attrs.string(),
-                attrs.one_of(
-                    attrs.dep(),
-                    attrs.list(attrs.dep()),
-                    # @oss-disable[end= ]: path_actions_attrs_t,
+                attrs.dict(
+                    attrs.string(),
+                    attrs.one_of(
+                        # Propagating plugins from here is what scopes a tool
+                        # to the features that need it. Only the rpm/apt-ish
+                        # features depend on the flavor, say, so only a layer
+                        # containing one of those gets a build appliance, and
+                        # a feature that depends on another feature target
+                        # brings that target's implementations with it.
+                        dep(),
+                        attrs.list(dep()),
+                        # @oss-disable[end= ]: path_actions_attrs_t,
+                    ),
+                    doc = "ParseTimeFeature.deps",
                 ),
-                doc = "ParseTimeFeature.deps",
-            ),
-            attrs.dict(
-                attrs.string(),
-                attrs.exec_dep(),
-                doc = "ParseTimeFeature.exec_deps",
-            ),
-            attrs.dict(
-                attrs.string(),
-                attrs.one_of(
-                    # antlir/distro is not part of the OSS repo, so OSS has no
-                    # distro platform to transition to and builds these deps
-                    # for the host platform instead.
-                    attrs.transition_dep(cfg = "antlir//antlir/distro/transition:to-current-distro-platform") if is_facebook else attrs.dep(),
-                    attrs.dep(),
+                attrs.dict(
+                    attrs.string(),
+                    attrs.exec_dep(),
+                    doc = "ParseTimeFeature.exec_deps",
                 ),
-                doc = "ParseTimeFeature.distro_platform_deps",
+                attrs.dict(
+                    attrs.string(),
+                    attrs.one_of(
+                        # antlir/distro is not part of the OSS repo, so OSS has no
+                        # distro platform to transition to and builds these deps
+                        # for the host platform instead.
+                        attrs.transition_dep(cfg = "antlir//antlir/distro/transition:to-current-distro-platform") if is_facebook else attrs.dep(),
+                        attrs.dep(),
+                    ),
+                    doc = "ParseTimeFeature.distro_platform_deps",
+                ),
+                attrs.list(
+                    attrs.one_of(dep(), attrs.source()),
+                    doc = "ParseTimeFeature.unnamed_deps_or_srcs",
+                ),
+                attrs.dict(
+                    attrs.string(),
+                    attrs.arg(anon_target_compatible = True),
+                    doc = "ParseTimeFeature.args",
+                ),
+                doc = "inline feature definition",
             ),
-            attrs.list(
-                attrs.one_of(attrs.dep(), attrs.source()),
-                doc = "ParseTimeFeature.unnamed_deps_or_srcs",
-            ),
-            attrs.dict(
-                attrs.string(),
-                attrs.arg(anon_target_compatible = True),
-                doc = "ParseTimeFeature.args",
-            ),
-            doc = "inline feature definition",
         ),
-    ),
-    default = None,
-)
+        default = None,
+    )
 
-shared_features_attrs = {
-    "features": attrs.list(
-        attrs.one_of(
-            _nested_feature_type,
-            attrs.list(_nested_feature_type),
+    return {
+        "features": attrs.list(
+            attrs.one_of(
+                nested_feature_type,
+                attrs.list(nested_feature_type),
+            ),
+            default = [],
         ),
-        default = [],
-    ),
-    "labels": attrs.list(attrs.string(), default = []),
-}
+        "labels": attrs.list(attrs.string(), default = []),
+    }
+
+# Anything that provides FeatureInfo for a layer to include -- feature
+# targets, and the registry's fbpkg builder -- takes these, so that
+# whatever plugins its features brought reach that layer.
+shared_features_attrs = feature_rule_attrs(propagates_plugins = feature_plugin_kinds)
 
 feature_rule = rule(
     impl = _impl,

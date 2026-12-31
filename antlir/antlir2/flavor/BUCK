@@ -20,6 +20,12 @@ repo_set(
 # in fbcode that fail analysis if it isn't - see D140406583
 flavor.dnf(
     name = "none",
+    # TODO: this should have its own build_appliance that doesn't have dnf
+    # installed, but is not strictly necessary right now
+    build_appliance = internal_external(
+        fb = "antlir//antlir/antlir2/facebook/images/build_appliance/centos9:build-appliance",
+        oss = "antlir//flavor/centos9:build-appliance",
+    ),
     default_repo_set = ":empty-repo-set",
     os = "//antlir/antlir2/os:none",
     visibility = ["PUBLIC"],
